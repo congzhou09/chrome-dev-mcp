@@ -9,6 +9,7 @@ import {
   EVAL_TERMINATE_WAIT_MS,
   FRAME_WAIT_TIMEOUT_MS,
   LAYOUT_METRICS_TIMEOUT_MS,
+  LOADED_AT_TIMEOUT_MS,
   MAX_HTML_LENGTH,
   NOT_CONNECTED,
   OWN_EXPRESSION,
@@ -219,23 +220,36 @@ export function registerPageTools(
   getClient: () => Promise<CDP.Client | null>,
   session: InspectorSession,
 ): void {
-  // Read from the browser's navigation history rather than evaluated in the page, so it
-  // answers when the renderer cannot. Measured, Chrome 155: with the page in a synchronous
-  // loop or showing an alert(), Runtime.evaluate timed out while Page.getNavigationHistory
-  // answered in ~1ms; at a breakpoint both answered. All of it held the same with the window
-  // in the foreground and minimised (`visibilityState: "hidden"`) — unlike screenshot, nothing
-  // here waits on a frame being painted. The current entry tracks the page
+  // url and title are read from the browser's navigation history rather than evaluated in the
+  // page, so they answer when the renderer cannot. Measured, Chrome 155: with the page in a
+  // synchronous loop or showing an alert(), Runtime.evaluate timed out while
+  // Page.getNavigationHistory answered in ~1ms; at a breakpoint both answered. All of it held the
+  // same with the window in the foreground and minimised (`visibilityState: "hidden"`) — unlike
+  // screenshot, nothing here waits on a frame being painted. The current entry tracks the page
   // without lag — a document.title assignment, history.replaceState and a hash change were
   // all reflected by the very next call. Target.getTargetInfo answers just as well, but
   // reports an empty title as the host ("localhost:5173") where the history entry keeps the
   // "" that document.title holds.
+  //
+  // `loadedAt` is performance.timeOrigin, which only the page can answer. So it is read at the same
+  // time as the history, under its own short bound, and left out when the page does not answer
+  // (see LOADED_AT_TIMEOUT_MS). The HTML standard sets a Document's time origin once, when the
+  // navigation that creates the Document starts. Nothing that keeps the Document changes it: a hot
+  // module update, history.pushState, a hash change, or a restore from the back/forward cache. So
+  // an old `loadedAt` is normal on a page that hot updates keep current.
+  //
+  // High Resolution Time gives performance.timeOrigin in Unix-epoch milliseconds, but derives it from
+  // the monotonic clock, and allows it to disagree with Date.now() when the two clocks drift apart.
+  // When they drift, `loadedAt` is off by that drift.
   server.registerTool(
     'get_page_info',
     {
       description:
-        'Get the URL and title of the currently connected tab, as `{ url, title }`. Still answers while the page is not responding.',
+        'Get the URL, title and load time of the currently connected tab, as `{ url, title, loadedAt }`. ' +
+        '`loadedAt` is when the document showing now was loaded; hot module updates and same-page navigation ' +
+        'do not change it. Still answers while the page is not responding, without `loadedAt`.',
       inputSchema: z.object({}),
-      outputSchema: z.object({ url: z.string(), title: z.string() }),
+      outputSchema: z.object({ url: z.string(), title: z.string(), loadedAt: z.string().optional() }),
       annotations: {
         title: 'Get page info',
         readOnlyHint: true,
@@ -244,14 +258,50 @@ export function registerPageTools(
     async () => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
+      // Sent first and awaited last, so a page that does not answer delays the result by
+      // LOADED_AT_TIMEOUT_MS at most, not by that plus the history read.
+      const timeOrigin = withTimeout(
+        client.Runtime.evaluate({ expression: 'performance.timeOrigin', returnByValue: true, ...OWN_EXPRESSION }).then(
+          ({ result }) => result?.value as unknown,
+          (err: Error) => ({ failed: err.message }),
+        ),
+        LOADED_AT_TIMEOUT_MS,
+      );
       const history = await withTimeout(client.Page.getNavigationHistory(), PAGE_COMMAND_TIMEOUT_MS);
       // The renderer's state cannot cause this, so rendererTimedOut's causes would mislead.
       if (history === TIMED_OUT) {
         return toolError(`Error: get_page_info did not answer within ${PAGE_COMMAND_TIMEOUT_MS}ms.`);
       }
       const entry = history.entries[history.currentIndex];
-      const info = { url: entry?.url ?? '', title: entry?.title ?? '' };
-      return { content: [{ type: 'text', text: JSON.stringify(info, null, 2) }], structuredContent: info };
+      const info: { url: string; title: string; loadedAt?: string } = {
+        url: entry?.url ?? '',
+        title: entry?.title ?? '',
+      };
+
+      const origin = await timeOrigin;
+      let missing: string | undefined;
+      if (typeof origin === 'number' && Number.isFinite(origin) && origin > 0) {
+        info.loadedAt = new Date(origin).toISOString();
+      } else if (origin === TIMED_OUT) {
+        const dialog = currentDialog();
+        missing =
+          `\`loadedAt\` is missing: the page did not answer within ${LOADED_AT_TIMEOUT_MS}ms. ` +
+          (dialog
+            ? `It is ${dialogHold(dialog).causes}. ${dialogHold(dialog).advice}`
+            : 'It may be blocked in a synchronous loop, or blocked on a modal dialog. Retry once the page responds.');
+      } else if (origin && typeof origin === 'object' && 'failed' in origin) {
+        missing = `\`loadedAt\` is missing: reading performance.timeOrigin failed (${origin.failed}). Retry.`;
+      } else {
+        missing = '`loadedAt` is missing: the page reported no performance.timeOrigin.';
+      }
+
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify(info, null, 2) },
+          ...(missing ? [{ type: 'text' as const, text: missing }] : []),
+        ],
+        structuredContent: info,
+      };
     },
   );
 

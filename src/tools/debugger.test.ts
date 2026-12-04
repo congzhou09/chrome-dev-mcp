@@ -70,15 +70,20 @@ describe('get_debugger_state', () => {
   });
 });
 
-// The first debugger or console tool call attaches the session: Console.enable, then
-// Debugger.enable. Chrome answers Console.enable only once it has replayed the console history,
-// and not at all while the renderer is held in a loop or by a dialog — holding the mock's open
-// reproduces both.
+// The first debugger or console tool call attaches the session, whose one command is
+// Debugger.enable. Chrome does not answer it while a dialog holds the renderer — holding the mock's
+// open reproduces that.
 describe('attaching the debugger', () => {
-  const holdConsoleEnable = (debuggerMethods: Record<string, ReturnType<typeof vi.fn>> = {}) => {
+  const holdDebuggerEnable = (debuggerMethods: Record<string, ReturnType<typeof vi.fn>> = {}) => {
     let answer = () => {};
-    const cdpClient: any = makeMockClient(undefined, undefined, debuggerMethods);
-    cdpClient.Console.enable = vi.fn(() => new Promise<void>((resolve) => (answer = () => resolve())));
+    const sent = debuggerMethods.enable as (() => void) | undefined;
+    const cdpClient: any = makeMockClient(undefined, undefined, {
+      ...debuggerMethods,
+      enable: vi.fn(() => {
+        sent?.();
+        return new Promise<void>((resolve) => (answer = () => resolve()));
+      }),
+    });
     return { cdpClient, answer: () => answer() };
   };
 
@@ -87,7 +92,7 @@ describe('attaching the debugger', () => {
   // event has on the client right now, for the events that have any.
   const trackListeners = (cdpClient: any) => {
     const viaOn = new Set<unknown>();
-    for (const domain of ['Console', 'Debugger', 'Page', 'Runtime']) {
+    for (const domain of ['Debugger', 'Page', 'Runtime']) {
       cdpClient[domain].on = vi.fn((event: string, handler: (params: any) => void) => {
         viaOn.add(handler);
         cdpClient.on(`${domain}.${event}`, handler);
@@ -102,10 +107,9 @@ describe('attaching the debugger', () => {
 
   it('makes a call that arrives mid-attach wait for it, rather than run ahead of Debugger.enable', async () => {
     const sent: string[] = [];
-    const { cdpClient, answer } = holdConsoleEnable({
-      enable: vi.fn(async () => {
+    const { cdpClient, answer } = holdDebuggerEnable({
+      enable: vi.fn(() => {
         sent.push('Debugger.enable');
-        return {};
       }),
       setBreakpointByUrl: vi.fn(async () => {
         sent.push('Debugger.setBreakpointByUrl');
@@ -120,16 +124,15 @@ describe('attaching the debugger', () => {
       arguments: { url: 'http://localhost/app.js', lineNumber: 1 },
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(sent).toEqual([]);
+    expect(sent).toEqual(['Debugger.enable']);
 
     answer();
     await Promise.all([logs, breakpoint]);
     expect(sent).toEqual(['Debugger.enable', 'Debugger.setBreakpointByUrl']);
-    expect(cdpClient.Console.enable).toHaveBeenCalledTimes(1);
   });
 
   it('answers with an error when the tab does not finish attaching, and finds the attach done later', async () => {
-    const { cdpClient, answer } = holdConsoleEnable();
+    const { cdpClient, answer } = holdDebuggerEnable();
     const mcpClient = await setupMcpClient(cdpClient);
 
     vi.useFakeTimers();
@@ -140,7 +143,7 @@ describe('attaching the debugger', () => {
       expect(result.isError).toBe(true);
       const text = (result.content as any)[0].text;
       expect(text).toContain(`did not answer within ${PAGE_COMMAND_TIMEOUT_MS}ms`);
-      // A paused renderer answers both enables, so a pause is not offered as the cause.
+      // A paused renderer answers Debugger.enable, so a pause is not offered as the cause.
       expect(text).not.toContain('breakpoint');
 
       // The renderer is let go: the attach already under way finishes, and no second one starts.
@@ -148,7 +151,7 @@ describe('attaching the debugger', () => {
       const next = mcpClient.callTool({ name: 'get_debugger_state', arguments: {} });
       await vi.advanceTimersByTimeAsync(250);
       expect((await next).isError).toBeFalsy();
-      expect(cdpClient.Console.enable).toHaveBeenCalledTimes(1);
+      expect(cdpClient.Debugger.enable).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -201,22 +204,21 @@ describe('attaching the debugger', () => {
   });
 
   it('lets an attach that another client took over midway register nothing more', async () => {
-    const { cdpClient: a, answer } = holdConsoleEnable();
+    const { cdpClient: a, answer } = holdDebuggerEnable();
     const b: any = makeMockClient();
     const onA = trackListeners(a);
     let current = a;
     const { mcpClient } = await setupServer(() => current);
 
     const first = mcpClient.callTool({ name: 'get_debugger_state', arguments: {} });
-    await vi.waitFor(() => expect(a.Console.enable).toHaveBeenCalled());
+    await vi.waitFor(() => expect(a.Debugger.enable).toHaveBeenCalled());
     current = b;
     await mcpClient.callTool({ name: 'get_debugger_state', arguments: {} });
 
-    // a's Console.enable answers only now, after b has taken over.
+    // a's Debugger.enable answers only now, after b has taken over.
     answer();
     await first;
     expect(onA()).toEqual([]);
-    expect(a.Debugger.enable).not.toHaveBeenCalled();
   });
 });
 
@@ -800,10 +802,9 @@ describe('pause_execution', () => {
     }
   });
 
-  // Debugger.enable is not answered during a synchronous loop, and Debugger.pause is refused without it.
+  // Debugger.pause is refused without Debugger.enable, and a renderer held by a dialog does not answer that.
   it('says why a page that will not let the debugger attach cannot be paused', async () => {
-    const cdpClient: any = makeMockClient();
-    cdpClient.Console.enable = vi.fn(() => new Promise(() => {}));
+    const cdpClient: any = makeMockClient(undefined, undefined, { enable: vi.fn(() => new Promise(() => {})) });
     const mcpClient = await setupMcpClient(cdpClient);
 
     vi.useFakeTimers();

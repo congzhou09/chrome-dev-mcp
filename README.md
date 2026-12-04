@@ -198,9 +198,11 @@ claude mcp add --transport stdio chrome-dev -- node "path/to/chrome-dev-mcp/dist
 
 ### Console
 
-| Tool               | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_console_logs` | All messages visible in the DevTools Console, including output that predates this server's connection. Exceptions are reported with their full stack trace (source-mapped when available). Filterable by level (`error`, `warning`, …). Not pruned on navigation: entries from a replaced document, or from before the connection, carry a `from` marker while the current document's are unmarked, and `since: "current-page-load"` narrows the result to those; `clear_captures` empties the buffer outright. |
+| Tool               | Description                                                                                                                                                                                                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_console_logs` | All messages in the DevTools Console — console calls, uncaught exceptions, and Chrome's own messages such as failed resource loads — including those from before this server connected. Exceptions and `console.trace()` carry their stack trace, source-mapped when available. Filterable by level. |
+
+▲Not pruned on navigation: entries from an earlier document are marked `from: "earlier-page-load"`, and `since: "current-page-load"` returns only the current document's.
 
 ### Debugger
 
@@ -235,7 +237,7 @@ claude mcp add --transport stdio chrome-dev -- node "path/to/chrome-dev-mcp/dist
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `clear_captures` | Discard the console and/or network buffers this server holds, so the next read shows only what happens afterwards. Pick with `targets`; defaults to both. |
 
-▲Affects this server only — nothing is cleared in Chrome or in the DevTools UI, and capture keeps running. Clearing cannot be undone: console entries are gone for good, since `Console.enable()` replays history only at attach time, while cleared network `requestId`s still resolve in `get_network_response_body` for as long as Chrome itself holds the body.
+▲Affects this server only — nothing is cleared in Chrome or in the DevTools UI, and capture keeps running. Cleared console entries reappear after a reconnect, or after `switch_tab` away and back, because Chrome hands its console history to every new connection. Cleared network `requestId`s still resolve in `get_network_response_body` while Chrome holds the body.
 
 ## Typical debugging workflow
 

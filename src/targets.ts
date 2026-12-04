@@ -83,13 +83,18 @@ export async function restoreDiscardedTab(client: CDP.Client): Promise<void> {
 // once the reloaded page has a renderer. Measured, Chrome 156, switch_tab to a discarded tab: it
 // returned after 286ms, and the network capture had every request of the reload, the document's
 // included.
+//
+// Runtime.enable must not be sent here: attachConsole sends it (see ConsoleCapture.attach).
 export async function enableTarget(
   client: CDP.Client,
-  attachNetwork: (client: CDP.Client) => Promise<boolean>,
+  captures: {
+    attachNetwork: (client: CDP.Client) => Promise<boolean>;
+    attachConsole: (client: CDP.Client) => Promise<void>;
+  },
   restore: boolean,
 ): Promise<void> {
   watchDialogs(client);
-  const enabled = Promise.all([client.Runtime.enable(), client.Page.enable(), attachNetwork(client)]);
+  const enabled = Promise.all([captures.attachConsole(client), client.Page.enable(), captures.attachNetwork(client)]);
   // `enabled` is awaited below, unless restoreDiscardedTab throws first. In that case the caller
   // closes the connection, which rejects every command still unanswered, and this handler keeps
   // that rejection from going unhandled.

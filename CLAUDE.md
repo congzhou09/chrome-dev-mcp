@@ -31,3 +31,5 @@ Applies to source comments, tool descriptions and error messages alike. A reader
 - No metaphors or idioms standing in for a plain statement: not "survives the refusal" but "is not cancelled by it"; not "finds itself on that tab" but "is already on that tab"; not "once the page is let go" but "once the loop ends or the dialog is closed".
 - Split a sentence that carries more than one claim. Several cases go in a list ("in two cases: A, or B"), not in a `both when … and when …, which …` chain.
 - Say what the reader can do, not just the internal state: "Retry once the page responds", not "the next call finds it done".
+- Describe the code as it stands, for someone who never saw the earlier version. Do not describe the change: not what moved or was removed ("X is now sent by Y"), not what the code used to do.
+- A constraint that a later edit could break stays, written as a rule: "X must not be sent here: Y sends it".

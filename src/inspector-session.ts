@@ -1,9 +1,9 @@
 import { randomBytes } from 'crypto';
 import CDP from 'chrome-remote-interface';
-import { MAX_CONSOLE_LOGS, PAGE_COMMAND_TIMEOUT_MS } from './constants.js';
+import { PAGE_COMMAND_TIMEOUT_MS } from './constants.js';
 import { createSourceMapResolver, withoutQuery, type ParsedScript, type SourceLookup } from './sourcemap.js';
 import { TIMED_OUT, withTimeout } from './timeout.js';
-import type { ConsoleEntry, DebuggerState } from './types.js';
+import type { DebuggerState } from './types.js';
 
 export interface CallStackFrame {
   index: number;
@@ -47,12 +47,8 @@ export interface SourcePlacement {
   sourceLine: number;
 }
 
-// One lazily-attached session covering BOTH the Debugger and Console domains.
-//
-// They share this object rather than getting one each because they share a single attach
-// point: the same client-identity check and the same reset block register the Console and
-// Debugger listeners together, for the same "only pay for it on demand" reason. Splitting
-// them into two sessions would mean duplicating both.
+// One lazily-attached session for the Debugger domain: Debugger.enable has a real cost, so it is
+// paid for only once a tool needs it.
 export interface InspectorSession {
   /**
    * Idempotent per client instance; a different instance takes over: the previous one's listeners
@@ -62,6 +58,14 @@ export interface InspectorSession {
    * Rejects when Chrome refuses an enable; that attempt is undone, so the next call starts over.
    */
   attach(client: CDP.Client): Promise<boolean>;
+
+  /**
+   * True once attach has started on `client` and no other client has taken over: from then on, the
+   * scripts this session knows are `client`'s, as far as Chrome has reported them.
+   */
+  isAttachedTo(client: CDP.Client): boolean;
+  /** True once an attach on `client` has finished, and no other client has taken over since. */
+  hasAttached(client: CDP.Client): boolean;
 
   /** Read-only snapshot; tools never write it. */
   readonly state: Readonly<DebuggerState>;
@@ -113,16 +117,6 @@ export interface InspectorSession {
    * command expected to pause, or the event is missed.
    */
   waitForNextPause(client: CDP.Client, timeoutMs: number): Promise<boolean>;
-
-  readConsoleLogs(opts: {
-    limit: number;
-    level?: string;
-    /** How far back to read: the three are ordered, and each one includes the newer. */
-    since?: 'before-connect' | 'earlier-page-load' | 'current-page-load';
-  }): ConsoleEntry[];
-
-  /** Drops every buffered entry. Returns how many were dropped. */
-  clearConsoleLogs(): number;
 }
 
 export function createInspectorSession(): InspectorSession {
@@ -181,30 +175,14 @@ export function createInspectorSession(): InspectorSession {
 
   const sourceMaps = createSourceMapResolver();
 
-  // Circular buffer for console messages and uncaught exceptions, each stamped with the
-  // page load it belongs to.
-  //
-  // The stamp exists because nothing else separates one page's output from the next: a
-  // reload does not clear this buffer (measured — Chrome replays history only at
-  // Console.enable(), so after a reload the old entries simply stay and the new ones are
-  // appended), and the timestamps are this server's arrival times, which a caller would
-  // have to eyeball against a navigation it cannot see. Deleting on navigation, the way
-  // the network buffer prunes, was the alternative and is worse here: an error thrown
-  // during unload is exactly what a caller is looking for, the buffer is capped at 500
-  // small entries anyway, and the pre-connect replay is the only history there is.
-  const consoleLogs: Array<ConsoleEntry & { load: number }> = [];
-
-  // 0 is the backlog Console.enable() replays at attach — it predates this session, so it
-  // belongs to no load this server watched happen. Live capture starts at 1, and every
-  // main-frame navigation after that adds one.
-  let loadGeneration = 0;
-
   // Track which client the event listeners are registered on.
   // When getClient() returns a different instance (reconnect), we re-register
   // and reset stale debugger state — this is the "reconnect cleanup" point.
   let registeredOnClient: CDP.Client | null = null;
   // The attach under way on registeredOnClient, or finished. Every caller waits on this one.
   let attaching: Promise<void> = Promise.resolve();
+  // The client whose attach finished, until another attach starts.
+  let attachedClient: CDP.Client | null = null;
 
   // A listener an attach registered, by the name the client files it under: chrome-remote-interface
   // documents client.<Domain>.on(event, handler) as the same as client.on('<Domain>.<event>', handler).
@@ -324,21 +302,17 @@ export function createInspectorSession(): InspectorSession {
   // taken off again: when Chrome refuses the attach, or when the session moves to another client
   // (see attach below).
   const attachTo = async (client: CDP.Client, registered: Registered[]): Promise<void> => {
-    const listen = (
-      domain: 'Console' | 'Debugger' | 'Page' | 'Runtime',
-      event: string,
-      handler: (params: any) => void,
-    ) => {
+    const listen = (domain: 'Debugger' | 'Page' | 'Runtime', event: string, handler: (params: any) => void) => {
       (client[domain] as { on(event: string, handler: (params: any) => void): void }).on(event, handler);
       registered.push([`${domain}.${event}`, handler]);
     };
 
     // Reset stale state from the previous Chrome session.
     //
-    // Do NOT add the network buffer here. This function runs lazily on the first
-    // debugger/console tool call, which can be minutes after connect — clearing the
-    // network buffer at that point would discard everything captured since connect.
-    // Network capture has its own reset in NetworkCapture.reset().
+    // Do NOT add the network or console buffer here. This function runs lazily on the first
+    // debugger tool call, which can be minutes after connect — clearing either buffer at that
+    // point would discard everything captured since connect. Each capture resets itself when it
+    // attaches to a new client.
     clearPauseRecord();
     activeBreakpoints.clear();
     breakpointGroups.clear();
@@ -348,85 +322,10 @@ export function createInspectorSession(): InspectorSession {
     pendingDrops = [];
     sourceChecks = Promise.resolve();
     sourceMaps.reset();
-    consoleLogs.length = 0;
-    loadGeneration = 0;
 
-    // ── Console / exception event listeners ──────────────────────────────────
-
-    // Format a Runtime.StackTrace into resolved (source-mapped) frames.
-    const formatStackTrace = async (stackTrace: any): Promise<ConsoleEntry['stackTrace']> => {
-      if (!stackTrace?.callFrames?.length) return undefined;
-      return Promise.all(
-        stackTrace.callFrames.map(async (frame: any) => {
-          const line0: number = frame.lineNumber ?? 0;
-          const col: number = frame.columnNumber ?? 0;
-          const orig = frame.scriptId ? await sourceMaps.resolve(frame.scriptId, line0, col) : null;
-          return {
-            functionName: frame.functionName || '(anonymous)',
-            url: orig?.source ?? frame.url ?? '',
-            lineNumber: orig?.line ?? line0 + 1,
-            columnNumber: (orig?.column ?? col) + 1,
-          };
-        }),
-      );
-    };
-
-    // Console.messageAdded covers both historical and new messages.
-    // Chrome replays all existing Console entries when Console.enable() is called,
-    // then continues delivering new ones — so we capture what is already visible
-    // in DevTools before this server connected.
+    // A main-frame navigation ends any pause, and this is the only signal that it did. Subframes
+    // are ignored. (Page.enable is issued at connect time, by enableTarget in targets.ts.)
     //
-    // source === 'javascript' + level === 'error' → uncaught exception (not a console.error call).
-    listen('Console', 'messageAdded', async (event: any) => {
-      // Read synchronously, before the first await. Resolving a stack trace takes a turn or
-      // two, and the replay burst that Console.enable() answers with arrives during exactly
-      // that window — stamping after the await would hand those entries the live generation.
-      const load = loadGeneration;
-      const msg = event.message;
-      const type: string = msg.source === 'javascript' && msg.level === 'error' ? 'exception' : (msg.level as string);
-
-      // Take the slot and the clock reading now, and fill the stack trace in afterwards.
-      // Resolving one can await a source map fetch (cold cache, first exception from a
-      // bundle), and everything that arrives during that fetch would otherwise be pushed
-      // ahead of it — reversing an error and the log line that follows it, which is the one
-      // ordering a caller reads for cause and effect.
-      const entry: ConsoleEntry & { load: number } = {
-        // Generation 0 is the replay: see ConsoleEntry.timestamp for why it gets none.
-        ...(load === 0 ? {} : { timestamp: new Date().toISOString() }),
-        load,
-        type,
-        text: msg.text as string,
-      };
-      consoleLogs.push(entry);
-      if (consoleLogs.length > MAX_CONSOLE_LOGS) consoleLogs.shift();
-
-      if (msg.stackTrace) {
-        const stackTrace = await formatStackTrace(msg.stackTrace);
-        // A read that lands during the fetch sees the entry without its stack, which is a
-        // better answer than not seeing the exception at all.
-        if (stackTrace?.length) entry.stackTrace = stackTrace;
-      }
-    });
-
-    // Console domain is marked @deprecated in CDP in favour of Runtime.consoleAPICalled +
-    // Log.entryAdded, but those alternatives do NOT replay history. Console.enable() is the
-    // only mechanism that replays all messages already visible in DevTools before this server
-    // connected — which is the core requirement here.  The @deprecated hint is intentional.
-    await client.Console.enable();
-    // Taken over by another attach while it waited (see attach): what it registered so far has
-    // been taken off, and it registers nothing more, nor touches state that attach now owns. This
-    // await is the first point where that can have happened: attach sets `listening` and calls
-    // attachTo in one synchronous run, which lasts until here, so a check any earlier always passes.
-    if (listening !== registered) return;
-
-    // Everything replayed above belongs to generation 0; everything from here is live.
-    loadGeneration = 1;
-
-    // One generation per main-frame navigation — a reload included, which is the case this
-    // whole stamp exists for. Subframes are ignored: an iframe swapping does not make the
-    // page's own output stale. (Page.enable is issued at connect time, in index.ts.)
-    //
-    // A main-frame navigation also ends any pause, and this is the only signal that it did.
     // Navigating away from a paused document — the toolbar reload button, F5 in DevTools, or
     // Page.reload / Page.navigate from any CDP session — discards the pause WITHOUT a
     // Debugger.resumed (measured, Chrome 154: only executionContextsCleared, frameNavigated
@@ -436,7 +335,6 @@ export function createInspectorSession(): InspectorSession {
     // document hits arrives as a fresh Debugger.paused after this event, so it is not lost.
     listen('Page', 'frameNavigated', (event: any) => {
       if (!event?.frame || event.frame.parentId) return;
-      loadGeneration++;
       clearPauseRecord();
     });
 
@@ -492,24 +390,23 @@ export function createInspectorSession(): InspectorSession {
   //
   // Shared because a call that arrives while another is attaching has to wait for it. Returning
   // early, it would send Debugger commands ahead of Debugger.enable, which Chrome refuses ("Debugger
-  // agent is not enabled"), and read a pause record and a console buffer that cannot have filled
-  // yet — a pause already in place would read as `paused: false`. Two tool calls issued together
-  // are enough to hit it.
+  // agent is not enabled"), and read a pause record that cannot have filled yet — a pause already
+  // in place would read as `paused: false`. Two tool calls issued together are enough to hit it.
   //
-  // Bounded because a renderer held in a synchronous loop or by a modal dialog answers neither
-  // enable until it is let go, and a shared attach without a bound would park every caller at
-  // once. A paused renderer is not among them: it answers straight away. Measured, Chrome 156, a
-  // fresh session each time:
+  // Bounded because a renderer held by a modal dialog does not answer Debugger.enable until the
+  // dialog is closed, and a shared attach without a bound would park every caller at once. A
+  // paused renderer answers straight away, and so did one in a synchronous loop. Measured,
+  // Chrome 156, a fresh session each time:
   //
-  //   page                                          Console.enable   Debugger.enable
-  //   Vite + React dev page                               13ms             64ms
-  //   1000 console entries, 2000 scripts                  37ms            194ms
-  //   the same, paused at a `debugger` statement          36ms            145ms   paused event with it
-  //   the same, in a 3000ms synchronous loop            2819ms            119ms
-  //   an alert() open                                 no answer in 3000ms; 12ms once dismissed
+  //   page                                          Debugger.enable
+  //   Vite + React dev page                              64ms
+  //   1000 console entries, 2000 scripts                194ms
+  //   the same, paused at a `debugger` statement        145ms   paused event with it
+  //   the same, in a 3000ms synchronous loop            119ms
+  //   an alert() open                                   no answer in 3000ms; 12ms once dismissed
   //
-  // So a caller that gives up cancels nothing: the attach finishes by itself once the renderer is
-  // let go, and the next call finds it done. PAGE_COMMAND_TIMEOUT_MS is ~20x the slowest healthy
+  // So a caller that gives up cancels nothing: the attach finishes by itself once the dialog is
+  // closed, and a retry then succeeds. PAGE_COMMAND_TIMEOUT_MS is ~20x the slowest healthy
   // attach, the 200ms look for a pause already in place included.
   const attach = async (client: CDP.Client): Promise<boolean> => {
     // Synchronous up to the await, so that a concurrent caller always finds this attach started.
@@ -520,9 +417,16 @@ export function createInspectorSession(): InspectorSession {
       // new one owns, and one attached again later would have every listener twice.
       if (registeredOnClient) unlisten(registeredOnClient, listening);
       registeredOnClient = client;
+      attachedClient = null;
       const registered: Registered[] = [];
       listening = registered;
       attaching = attachTo(client, registered);
+      attaching.then(
+        () => {
+          if (listening === registered) attachedClient = client;
+        },
+        () => {},
+      );
       // A refused attach is undone rather than kept, so the next call starts over instead of
       // finding a session that looks attached with no debugger behind it. Chrome refuses
       // Debugger.enable while script execution is disabled ("Script execution is prohibited",
@@ -539,6 +443,10 @@ export function createInspectorSession(): InspectorSession {
 
   return {
     attach,
+
+    isAttachedTo: (client) => registeredOnClient === client,
+
+    hasAttached: (client) => attachedClient === client,
 
     get state() {
       return debuggerState;
@@ -656,35 +564,5 @@ export function createInspectorSession(): InspectorSession {
         }, timeoutMs);
         emitter.once('Debugger.paused', onPaused);
       }),
-
-    readConsoleLogs({ limit, level, since = 'before-connect' }) {
-      // The three buckets are ordered, so the filter and the label are the same question
-      // asked twice: which of them an entry falls in. Naming that once keeps them from
-      // drifting apart.
-      const BUCKETS = ['before-connect', 'earlier-page-load', 'current-page-load'] as const;
-      const bucketOf = (load: number) => (load === 0 ? 0 : load < loadGeneration ? 1 : 2);
-      const floor = BUCKETS.indexOf(since);
-
-      // Filtering before the slice is the point of `since`: `limit` would otherwise be
-      // spent on a replaced page, and "no entries" is a far more useful answer than a list
-      // the caller has to scan for the absence of a marker.
-      const inScope = consoleLogs.filter((e) => bucketOf(e.load) >= floor && (level ? e.type === level : true));
-
-      // Stored as a number, handed out as a label: the number only means something next to
-      // the current generation, and by the time a caller reads it the page may have
-      // navigated again. Only what is NOT from the page as it stands now gets marked, so an
-      // unmarked entry is current — the same way an unmarked screenshot is exactly the
-      // rectangle that was asked for.
-      return inScope.slice(-limit).map(({ load, ...entry }) => {
-        const bucket = bucketOf(load);
-        return bucket === 2 ? entry : { ...entry, from: BUCKETS[bucket] };
-      });
-    },
-
-    clearConsoleLogs() {
-      const dropped = consoleLogs.length;
-      consoleLogs.length = 0;
-      return dropped;
-    },
   };
 }

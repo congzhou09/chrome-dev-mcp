@@ -13,8 +13,6 @@ import type { InspectorSession } from '../inspector-session.js';
 
 const toolError = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
 
-// ── Tab management tools ──────────────────────────────────────────────────────
-
 export function registerTabTools(
   server: McpServer,
   deps: {

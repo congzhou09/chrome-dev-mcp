@@ -84,8 +84,6 @@ const STEP_NOT_PAUSED =
   'browser.\n' +
   'get_debugger_state shows whether the step has paused.';
 
-// ── Debugger tools ────────────────────────────────────────────────────────────
-
 export function registerDebuggerTools(
   server: McpServer,
   getClient: () => Promise<CDP.Client | null>,

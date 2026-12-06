@@ -96,8 +96,35 @@ jobs:
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
 
+      # A new version can take minutes to appear on registry.npmjs.org after npm publish succeeds (seen:
+      # about 5 minutes for 2.0.1), and the MCP Registry rejects a version it cannot find there. Placed
+      # before the login so that the wait does not use up the login's token.
+      - name: Wait for the version to appear on npm
+        run: |
+          version="$(jq -r .version package.json)"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --output /dev/null "https://registry.npmjs.org/chrome-dev-mcp/$version"; then
+              exit 0
+            fi
+            echo "chrome-dev-mcp@$version is not on npm yet; checking again in 30s ($attempt/30)"
+            sleep 30
+          done
+          echo "chrome-dev-mcp@$version did not appear on npm within 15 minutes. Re-run this job once it does." >&2
+          exit 1
+
       - name: Log in to the MCP Registry
         run: ./mcp-publisher login github-oidc
 
+      # Retried because the MCP Registry may read npm through a cache that is behind the one checked above.
       - name: Publish to the MCP Registry
-        run: ./mcp-publisher publish
+        run: |
+          for attempt in 1 2 3; do
+            if ./mcp-publisher publish; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Publish failed; retrying in 60s ($attempt/3)"
+              sleep 60
+            fi
+          done
+          exit 1

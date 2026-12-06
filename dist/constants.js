@@ -178,6 +178,15 @@ export const SCREENSHOT_TIMEOUT_MS = 10_000;
 // here falls through to a native capture rather than failing the tool, so the whole cost of
 // this bound being too tight is a screenshot larger than the caller asked for.
 export const LAYOUT_METRICS_TIMEOUT_MS = 2000;
+// Bound on get_page_info's read of `performance.timeOrigin`, the one part of that tool the
+// renderer has to answer. A healthy renderer answers a Runtime.evaluate of a constant in 2ms
+// (measured, Chrome 141, BRING_TO_FRONT_TIMEOUT_MS below), and a paused one in 4ms (measured,
+// Chrome 156, at EVAL_EXECUTION_TIMEOUT_MS). Only a renderer held by a loop or a dialog takes
+// longer.
+//
+// Short, and non-fatal on expiry: url and title come from the browser and are returned without
+// `loadedAt`. So this bound is all the delay a page that is not responding adds to get_page_info.
+export const LOADED_AT_TIMEOUT_MS = 1000;
 // Bound on `Page.bringToFront`. It is a tab activation handled by the browser rather than work
 // queued onto the page's main thread, so it stays answerable on a target that has stopped
 // answering everything else. Measured, Chrome 141, one throwaway tab over one CDP session,

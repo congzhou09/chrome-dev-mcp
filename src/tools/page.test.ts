@@ -4,6 +4,7 @@ import {
   BRING_TO_FRONT_TIMEOUT_MS,
   FRAME_WAIT_TIMEOUT_MS,
   LAYOUT_METRICS_TIMEOUT_MS,
+  LOADED_AT_TIMEOUT_MS,
   PAGE_COMMAND_TIMEOUT_MS,
   SCREENSHOT_TIMEOUT_MS,
 } from '../constants.js';
@@ -79,17 +80,56 @@ describe('get_page_info', () => {
     expect(JSON.parse((result.content as any)[0].text)).toEqual(result.structuredContent);
   });
 
+  it("reports the document's time origin as loadedAt", async () => {
+    const origin = Date.UTC(2026, 10, 26, 3, 12, 0, 500);
+    const evaluate = vi.fn().mockResolvedValue({ result: { type: 'number', value: origin } });
+    const getNavigationHistory = history(0, [{ url: 'http://localhost:3000/', title: 'App' }]);
+    const client = await setupMcpClient(makeMockClient(evaluate, undefined, {}, {}, {}, { getNavigationHistory }));
+
+    const result = await client.callTool({ name: 'get_page_info', arguments: {} });
+
+    expect(evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({ expression: 'performance.timeOrigin', disableBreaks: true }),
+    );
+    expect(result.structuredContent).toEqual({
+      url: 'http://localhost:3000/',
+      title: 'App',
+      loadedAt: '2026-11-26T03:12:00.500Z',
+    });
+    expect(result.content).toHaveLength(1);
+  });
+
   // The whole reason for reading history: a renderer stuck in a loop or on a dialog never
-  // answers Runtime.evaluate, and this tool must not depend on it.
-  it('answers without evaluating anything in the page', async () => {
-    const evaluate = vi.fn(neverAnswers);
+  // answers Runtime.evaluate, and url and title must not depend on it.
+  it('answers without loadedAt, after a short bound, when the page does not respond', async () => {
+    const getNavigationHistory = history(0, [{ url: 'http://localhost:3000/', title: '' }]);
+    const client = await setupMcpClient(
+      makeMockClient(vi.fn(neverAnswers), undefined, {}, {}, {}, { getNavigationHistory }),
+    );
+
+    vi.useFakeTimers();
+    try {
+      const pending = client.callTool({ name: 'get_page_info', arguments: {} });
+      await vi.advanceTimersByTimeAsync(LOADED_AT_TIMEOUT_MS + 1);
+      const result = await pending;
+
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual({ url: 'http://localhost:3000/', title: '' });
+      expect((result.content as any)[1].text).toContain(`did not answer within ${LOADED_AT_TIMEOUT_MS}ms`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says why loadedAt is missing when reading it fails', async () => {
+    const evaluate = vi.fn().mockRejectedValue(new Error('Cannot find default execution context'));
     const getNavigationHistory = history(0, [{ url: 'http://localhost:3000/', title: '' }]);
     const client = await setupMcpClient(makeMockClient(evaluate, undefined, {}, {}, {}, { getNavigationHistory }));
 
     const result = await client.callTool({ name: 'get_page_info', arguments: {} });
 
     expect(result.structuredContent).toEqual({ url: 'http://localhost:3000/', title: '' });
-    expect(evaluate).not.toHaveBeenCalled();
+    expect((result.content as any)[1].text).toContain('Cannot find default execution context');
   });
 
   it('returns not-connected message with isError when Chrome is unavailable', async () => {

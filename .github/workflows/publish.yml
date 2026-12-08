@@ -106,8 +106,10 @@ jobs:
             if curl --fail --silent --output /dev/null "https://registry.npmjs.org/chrome-dev-mcp/$version"; then
               exit 0
             fi
-            echo "chrome-dev-mcp@$version is not on npm yet; checking again in 30s ($attempt/30)"
-            sleep 30
+            if [ "$attempt" -lt 30 ]; then
+              echo "chrome-dev-mcp@$version is not on npm yet; checking again in 30s ($attempt/30)"
+              sleep 30
+            fi
           done
           echo "chrome-dev-mcp@$version did not appear on npm within 15 minutes. Re-run this job once it does." >&2
           exit 1

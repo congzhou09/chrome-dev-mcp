@@ -117,16 +117,10 @@ export const renderValueFirst = async (client: CDP.Client, r: any): Promise<stri
   return renderRemoteObject(r);
 };
 
-// Preview mode pins the object in the renderer heap until it is released. Failure is
-// ignored on purpose: the object is already rendered, and a stale objectId (navigation,
-// context destroyed) is exactly when this rejects.
-//
-// Fire-and-forget, deliberately not awaited. Nothing in the response depends on the release,
-// and a renderer wedged inside a blocking getter answers this command exactly as reluctantly
-// as the one that wedged it: measured, `releaseObject` on such a target had still not
-// answered after 5000ms. Awaiting it was what carried a single evaluate_js past the MCP
-// client's 60s limit even with the deep-value upgrade already bounded — bounding this one
-// too would only trade a hang for a fixed tax on every call after a wedge.
+// Frees the object that a preview pins in the renderer heap.
+// Not awaited: a renderer stuck in a blocking getter answers releaseObject only after the
+// getter returns (measured, Chrome 159), and awaiting it made evaluate_js exceed the MCP
+// client's 60s timeout. A rejection (stale objectId after navigation) is ignored.
 export const releaseRemoteObject = (client: CDP.Client, r: any): void => {
   if (r?.objectId) void client.Runtime.releaseObject({ objectId: r.objectId }).catch(() => {});
 };

@@ -36,8 +36,6 @@ const outcomeSchema = z.object({
   droppedBreakpoints: droppedBreakpointsSchema,
 });
 
-// ── Navigation tools ──────────────────────────────────────────────────────────
-//
 // Two tools over one wait. What either is worth over `location.href = …` / `location.reload()`
 // in evaluate_js is not issuing the command — CDP does that in one call — but what happens
 // after it: those return before the new document even exists, so the caller can neither tell
@@ -73,7 +71,7 @@ export function registerNavigationTools(
     // - A beforeunload dialog holds the navigation back until the dialog is answered. Measured,
     //   Chrome 157, the dialog answered with Cancel: the dialog opened 8ms after either command
     //   was sent. Page.reload answered within 9ms, before the dialog was answered. Page.navigate
-    //   answered only once the dialog was answered, with errorText "net::ERR_ABORTED", and the 
+    //   answered only once the dialog was answered, with errorText "net::ERR_ABORTED", and the
     //   old page stayed.
     // - A dialog that the new page opens during startup holds back its load event. Measured,
     //   Chrome 157: an alert() in the new page's script opened 10ms after its frameNavigated,

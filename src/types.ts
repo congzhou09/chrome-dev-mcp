@@ -6,25 +6,16 @@ export interface DebuggerState {
 }
 
 export interface ConsoleEntry {
-  /**
-   * When this server received the entry — within a millisecond or two of the page printing
-   * it. Absent on `before-connect` entries: Console.messageAdded carries no time of its own
-   * (measured, Chrome 153 — the payload is source/level/text/line/column), so the only clock
-   * reading available for the backlog Chrome replays at attach is the moment of the replay,
-   * which is the same instant for every one of them and says nothing about when they
-   * happened. They arrive in the order DevTools shows them.
-   */
-  timestamp?: string;
+  /** When the page produced the entry, as Chrome reports it — for history too (see console-capture.ts). */
+  timestamp: string;
   type: string;
   text: string;
   /**
-   * Which page load this came from, and only when that is not the one showing now — an
-   * unmarked entry belongs to the page as it currently stands. `before-connect` is the
-   * backlog Console.enable() replays at attach, which happened before this server could
-   * see any navigation; `earlier-page-load` is a document since replaced by a reload or a
-   * navigation, and stays that way however many loads ago it was.
+   * Set only when the entry came from a document that is no longer showing, replaced by a reload or
+   * a navigation, however many loads ago. An unmarked entry belongs to the page as it currently
+   * stands, whether it was printed before or after this server connected.
    */
-  from?: 'before-connect' | 'earlier-page-load';
+  from?: 'earlier-page-load';
   stackTrace?: Array<{
     functionName: string;
     url: string;

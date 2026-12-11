@@ -14,8 +14,6 @@ import {
 import { formatUrl, toOutputRecord } from '../format.js';
 import type { NetworkCapture } from '../network-capture.js';
 
-// ── Network tools ─────────────────────────────────────────────────────────────
-
 export function registerNetworkTools(
   server: McpServer,
   getClient: () => Promise<CDP.Client | null>,

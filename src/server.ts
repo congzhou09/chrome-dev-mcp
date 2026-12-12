@@ -2,7 +2,7 @@ import CDP from 'chrome-remote-interface';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import pkgInfo from '../package.json' with { type: 'json' };
 import { createConsoleCapture } from './console-capture.js';
-import { createInspectorSession } from './inspector-session.js';
+import { createDebuggerSession } from './debugger-session.js';
 import { createNetworkCapture } from './network-capture.js';
 import { registerCaptureTools } from './tools/capture.js';
 import { registerConsoleTools } from './tools/console.js';
@@ -25,20 +25,20 @@ export function createServer(
   switchToTarget: (targetId: string) => Promise<SwitchResult>,
   getCurrentTargetId: () => string | null,
 ) {
-  const session = createInspectorSession();
+  const debuggerSession = createDebuggerSession();
   const networkCapture = createNetworkCapture();
-  const consoleCapture = createConsoleCapture(session);
+  const consoleCapture = createConsoleCapture(debuggerSession);
 
   const server = new McpServer({
     name: pkgInfo.name,
     version: pkgInfo.version,
   });
 
-  registerTabTools(server, { switchToTarget, getCurrentTargetId, session });
-  registerPageTools(server, getClient, session);
-  registerNavigationTools(server, getClient, session);
-  registerDebuggerTools(server, getClient, session);
-  registerConsoleTools(server, getClient, session, consoleCapture);
+  registerTabTools(server, { switchToTarget, getCurrentTargetId, debuggerSession });
+  registerPageTools(server, getClient, debuggerSession);
+  registerNavigationTools(server, getClient, debuggerSession);
+  registerDebuggerTools(server, getClient, debuggerSession);
+  registerConsoleTools(server, getClient, debuggerSession, consoleCapture);
   registerNetworkTools(server, getClient, networkCapture);
   registerCaptureTools(server, consoleCapture, networkCapture);
 

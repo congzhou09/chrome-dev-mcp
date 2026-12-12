@@ -3,7 +3,7 @@ import { makeMockClient, setupMcpClient, fireCdp, inlineSourceMap } from '../tes
 import { watchDialogs } from '../dialog.js';
 
 // The mock client is an EventEmitter, so the tool's own listeners hear `cdp.emit`. The
-// session's handlers are mock registrations instead, reached through fireCdp.
+// debugger session's handlers are mock registrations instead, reached through fireCdp.
 const later = (fn: () => void) => setTimeout(fn, 0);
 
 const commit = (cdp: any, url: string) => cdp.emit('Page.frameNavigated', { frame: { id: 'main', url } });
@@ -129,7 +129,7 @@ describe('reload_tab', () => {
     const reload = vi.fn(async () => {
       later(() => {
         commit(cdp, 'http://localhost/');
-        // The session's handler first, as in Chrome, where it was registered first.
+        // The debugger session's handler first, as in Chrome, where it was registered first.
         fireCdp(cdp, 'Debugger', 'paused', paused);
         cdp.emit('Debugger.paused', paused);
       });

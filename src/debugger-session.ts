@@ -49,7 +49,7 @@ export interface SourcePlacement {
 
 // One lazily-attached session for the Debugger domain: Debugger.enable has a real cost, so it is
 // paid for only once a tool needs it.
-export interface InspectorSession {
+export interface DebuggerSession {
   /**
    * Idempotent per client instance; a different instance takes over: the previous one's listeners
    * come off, and it re-registers and resets. A call that arrives while another is attaching waits
@@ -61,7 +61,7 @@ export interface InspectorSession {
 
   /**
    * True once attach has started on `client` and no other client has taken over: from then on, the
-   * scripts this session knows are `client`'s, as far as Chrome has reported them.
+   * scripts this debugger session knows are `client`'s, as far as Chrome has reported them.
    */
   isAttachedTo(client: CDP.Client): boolean;
   /** True once an attach on `client` has finished, and no other client has taken over since. */
@@ -84,7 +84,7 @@ export interface InspectorSession {
    * replaced by new ones once followed into a new copy of their script, and none once dropped.
    */
   chromeBreakpointIds(id: string): string[];
-  /** Forgets a breakpoint, a dropped one included. False if `id` is not one this session has. */
+  /** Forgets a breakpoint, a dropped one included. False if `id` is not one this debugger session has. */
   removeBreakpoint(id: string): boolean;
   /** The id set_breakpoint returned for a Chrome breakpoint id. */
   breakpointIdFor(chromeId: string): string;
@@ -119,7 +119,7 @@ export interface InspectorSession {
   waitForNextPause(client: CDP.Client, timeoutMs: number): Promise<boolean>;
 }
 
-export function createInspectorSession(): InspectorSession {
+export function createDebuggerSession(): DebuggerSession {
   const debuggerState: DebuggerState = {
     paused: false,
     callFrames: [],
@@ -133,7 +133,7 @@ export function createInspectorSession(): InspectorSession {
   const breakpointGroups = new Map<string, string[]>();
   const groupOf = new Map<string, string>();
 
-  // The ids callers get are this session's own, never Chrome's. Chrome names a breakpoint by its
+  // The ids callers get are this debugger session's own, never Chrome's. Chrome names a breakpoint by its
   // place — url, lineNumber 2 and columnNumber 0 are "br:1:2:0:<url>" every time (measured, Chrome
   // 156) — so one set where an earlier one was gets that one's id back, while the earlier one may
   // still answer to it: a dropped one is still reported and named under its id, and a followed one
@@ -299,7 +299,7 @@ export function createInspectorSession(): InspectorSession {
   };
 
   // The attach itself. Every listener it registers is recorded in `registered`, so that it can be
-  // taken off again: when Chrome refuses the attach, or when the session moves to another client
+  // taken off again: when Chrome refuses the attach, or when the debugger session moves to another client
   // (see attach below).
   const attachTo = async (client: CDP.Client, registered: Registered[]): Promise<void> => {
     const listen = (domain: 'Debugger' | 'Page' | 'Runtime', event: string, handler: (params: any) => void) => {
@@ -396,7 +396,7 @@ export function createInspectorSession(): InspectorSession {
   // Bounded because a renderer held by a modal dialog does not answer Debugger.enable until the
   // dialog is closed, and a shared attach without a bound would park every caller at once. A
   // paused renderer answers straight away, and so did one in a synchronous loop. Measured,
-  // Chrome 156, a fresh session each time:
+  // Chrome 156, a fresh CDP session each time:
   //
   //   page                                          Debugger.enable
   //   Vite + React dev page                              64ms
@@ -413,7 +413,7 @@ export function createInspectorSession(): InspectorSession {
     if (registeredOnClient !== client) {
       // The client left behind comes off first. Today that changes nothing — index.ts closes a
       // client before it connects another, and a closed one emits nothing — but it keeps the
-      // session from depending on that: a client still alive would go on writing into state the
+      // debugger session from depending on that: a client still alive would go on writing into state the
       // new one owns, and one attached again later would have every listener twice.
       if (registeredOnClient) unlisten(registeredOnClient, listening);
       registeredOnClient = client;
@@ -428,9 +428,9 @@ export function createInspectorSession(): InspectorSession {
         () => {},
       );
       // A refused attach is undone rather than kept, so the next call starts over instead of
-      // finding a session that looks attached with no debugger behind it. Chrome refuses
+      // finding a debugger session that looks attached with no debugger behind it. Chrome refuses
       // Debugger.enable while script execution is disabled ("Script execution is prohibited",
-      // measured, Chrome 156), and the same session takes it once execution is back on.
+      // measured, Chrome 156), and the same CDP session takes it once execution is back on.
       attaching.catch(() => {
         // Taken over before it failed, and taken off then.
         if (listening !== registered) return;

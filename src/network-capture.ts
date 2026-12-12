@@ -46,7 +46,7 @@ export interface NetworkCapture {
 
 export function createNetworkCapture(): NetworkCapture {
   // Owned exclusively by this module. Reset through reset() only — never from
-  // InspectorSession.attach().
+  // DebuggerSession.attach().
   const networkRequests: NetworkRecord[] = []; // chronological, circular
   const networkByRequestId = new Map<string, NetworkRecord>(); // requestId → current hop
   const discardedRequestIds = new Set<string>();
@@ -198,7 +198,7 @@ export function createNetworkCapture(): NetworkCapture {
   // Attached eagerly at connect time by enableTarget (targets.ts), because Network.enable()
   // hands over no history at all — anything before enable is lost forever. Unlike
   // Debugger.enable() it has no page-observable side effect (no JIT deoptimisation) and no
-  // handshake to wait on, so paying for it on every connection is cheap. 
+  // handshake to wait on, so paying for it on every connection is cheap.
   // Never rejects: a network failure must not fail the whole connection.
   const attach = async (client: CDP.Client): Promise<boolean> => {
     // Everything up to the await must stay synchronous: it is what makes a concurrent

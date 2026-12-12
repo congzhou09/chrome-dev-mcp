@@ -20,7 +20,7 @@ import {
 import { currentDialog, dialogHold } from '../dialog.js';
 import { releaseRemoteObject, renderValueFirst } from '../remote-object.js';
 import { TIMED_OUT, withTimeout } from '../timeout.js';
-import type { InspectorSession } from '../inspector-session.js';
+import type { DebuggerSession } from '../debugger-session.js';
 
 // Chrome reports a terminated evaluation as a REJECTED command rather than through
 // `exceptionDetails`, so it bypasses the normal error path entirely. The code it rejects
@@ -200,13 +200,13 @@ const captureScaleFactor = (metrics: LayoutMetrics | undefined, reported: unknow
 
 // Every tool here other than evaluate_js is a bare CDP command — Runtime.evaluate,
 // Page.captureScreenshot, Page.getNavigationHistory — so those tools need nothing but getClient.
-// evaluate_js also reads the session, for one thing only: when execution pauses before the
+// evaluate_js also reads the debugger session, for one thing only: when execution pauses before the
 // expression finishes, evaluate_js reports the source-mapped position where execution paused.
 //
-// evaluate_js reads the session without attaching it. Chrome sends Debugger.paused to this server
-// only while this server's Debugger domain is enabled. Only attaching the session enables that
+// evaluate_js reads the debugger session without attaching it. Chrome sends Debugger.paused to this server
+// only while this server's Debugger domain is enabled. Only attaching the debugger session enables that
 // domain. So whenever evaluate_js receives Debugger.paused, another tool has already attached the
-// session.
+// debugger session.
 //
 // Every tool here is also bounded. A CDP command sent to a renderer that is looping or
 // sitting on a modal neither returns nor rejects (see timeout.ts), so a small read is just as
@@ -216,7 +216,7 @@ const captureScaleFactor = (metrics: LayoutMetrics | undefined, reported: unknow
 export function registerPageTools(
   server: McpServer,
   getClient: () => Promise<CDP.Client | null>,
-  session: InspectorSession,
+  debuggerSession: DebuggerSession,
 ): void {
   // url and title are read from the browser's navigation history rather than evaluated in the
   // page, so they answer when the renderer cannot. Measured, Chrome 155: with the page in a
@@ -366,7 +366,7 @@ export function registerPageTools(
     const top = event?.callFrames?.[0];
     let where = '';
     if (top) {
-      const loc = await session.describeLocation(
+      const loc = await debuggerSession.describeLocation(
         top.location.scriptId,
         top.location.lineNumber,
         top.location.columnNumber ?? 0,
@@ -1056,7 +1056,7 @@ export function registerPageTools(
   //
   // `$0` is not a page variable. It resolves from the inspector's selected-node state, which is
   // held PER CDP SESSION, and nothing here ever sets it. Measured against a live Chrome with an
-  // h2 selected in DevTools, from a separate session:
+  // h2 selected in DevTools, from a separate CDP session:
   //
   //   typeof window.$0                            -> "undefined"   (never a page global)
   //   typeof $0   with includeCommandLineAPI      -> "undefined"   (selection not shared)

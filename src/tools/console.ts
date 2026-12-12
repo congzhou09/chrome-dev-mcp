@@ -10,13 +10,13 @@ import {
 } from '../constants.js';
 import type { ConsoleCapture } from '../console-capture.js';
 import { currentDialog, dialogHold } from '../dialog.js';
-import type { InspectorSession } from '../inspector-session.js';
+import type { DebuggerSession } from '../debugger-session.js';
 import { TIMED_OUT } from '../timeout.js';
 
 export function registerConsoleTools(
   server: McpServer,
   getClient: () => Promise<CDP.Client | null>,
-  session: InspectorSession,
+  debuggerSession: DebuggerSession,
   capture: ConsoleCapture,
 ): void {
   server.registerTool(
@@ -81,7 +81,7 @@ export function registerConsoleTools(
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
       // Collecting the entries does not need the debugger session. The attach is for the source
-      // maps: the session's resolver knows a script only once Chrome has reported it to an
+      // maps: the debugger session's resolver knows a script only once Chrome has reported it to an
       // attached debugger. So a debugger that cannot attach costs the mapping only, and the
       // entries are returned anyway.
       // A dialog holds Debugger.enable back until it is closed, so the attach is not even tried
@@ -90,13 +90,13 @@ export function registerConsoleTools(
       let unmapped: string | undefined;
       const dialog = currentDialog();
       if (dialog) {
-        if (!session.hasAttached(client)) {
+        if (!debuggerSession.hasAttached(client)) {
           unmapped =
             `the debugger cannot attach while the page is ${dialogHold(dialog).causes}. ` +
             'Call again once the dialog is closed to get them mapped.';
         }
       } else {
-        const attached = await session.attach(client).catch((e: Error) => e);
+        const attached = await debuggerSession.attach(client).catch((e: Error) => e);
         if (attached instanceof Error) {
           unmapped = `the debugger could not attach (${attached.message}). Call again to retry.`;
         } else if (!attached) {

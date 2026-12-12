@@ -5,7 +5,7 @@ import {
   OWN_EXPRESSION,
   PAGE_COMMAND_TIMEOUT_MS,
 } from './constants.js';
-import type { InspectorSession } from './inspector-session.js';
+import type { DebuggerSession } from './debugger-session.js';
 import { releaseRemoteObject } from './remote-object.js';
 import { exceptionText, formatArgs } from './console-text.js';
 import { TIMED_OUT, withTimeout } from './timeout.js';
@@ -169,7 +169,7 @@ const stackDepth = (type: string): number =>
 const LOG_LEVEL: Record<string, string> = { verbose: 'debug', info: 'info', warning: 'warning', error: 'error' };
 
 export function createConsoleCapture(
-  session: Pick<InspectorSession, 'isAttachedTo' | 'describeLocation'>,
+  debuggerSession: Pick<DebuggerSession, 'isAttachedTo' | 'describeLocation'>,
 ): ConsoleCapture {
   const entries: Stored[] = [];
   let loadGeneration = 1;
@@ -196,12 +196,12 @@ export function createConsoleCapture(
 
   const isCurrent = (entry: Stored) => entry.load === loadGeneration;
 
-  // Mapped through the debugger session's source maps. The session knows a script only once it has
+  // Mapped through the debugger session's source maps. The debugger session knows a script only once it has
   // attached and Chrome has reported the script to it. So mapping is retried on every read for frames
   // still unmapped, and a frame in a script without a source map costs a lookup each time.
   //
-  // Nothing is mapped until the session has attached to this capture's client. Until then, the
-  // scripts the session knows may be another tab's, under the same scriptIds.
+  // Nothing is mapped until the debugger session has attached to this capture's client. Until then, the
+  // scripts the debugger session knows may be another tab's, under the same scriptIds.
   //
   // Only an entry of the document showing now is mapped. A scriptId names a script only within one
   // renderer, and a cross-site navigation moves the tab to a new renderer, whose scriptIds can repeat
@@ -212,10 +212,10 @@ export function createConsoleCapture(
     if (entry.mapping) return entry.mapping;
     const client = registeredOnClient;
     const todo = (entry.frames ?? []).filter((f) => !f.mapped && f.scriptId);
-    if (!client || !todo.length || !isCurrent(entry) || !session.isAttachedTo(client)) return Promise.resolve();
+    if (!client || !todo.length || !isCurrent(entry) || !debuggerSession.isAttachedTo(client)) return Promise.resolve();
     entry.mapping = Promise.all(
       todo.map(async (f) => {
-        const at = await session.describeLocation(f.scriptId!, f.line0, f.col0).catch(() => null);
+        const at = await debuggerSession.describeLocation(f.scriptId!, f.line0, f.col0).catch(() => null);
         if (at?.source !== undefined) {
           f.mapped = { url: at.source, lineNumber: at.sourceLine!, columnNumber: at.sourceColumn! };
         }

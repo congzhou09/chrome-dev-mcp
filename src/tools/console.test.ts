@@ -353,7 +353,7 @@ describe('get_console_logs', () => {
     const { cdp, client, evaluate, release } = await withHeldEnables();
     let answer: (value: unknown) => void = () => {};
     evaluate.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    await read(client); // attaches the session, so that the read below waits on the check alone
+    await read(client); // attaches the debugger session, so that the read below waits on the check alone
     call(cdp, 'log', [str('from-a-replaced-document')], { timestamp: T0 - 500 });
     await release();
 
@@ -369,7 +369,7 @@ describe('get_console_logs', () => {
     const { cdp, client, evaluate, release } = await withHeldEnables();
     let answer: (value: unknown) => void = () => {};
     evaluate.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    await read(client); // attaches the session, so that the read below waits on the check alone
+    await read(client); // attaches the debugger session, so that the read below waits on the check alone
     call(cdp, 'log', [str('from-a-replaced-document')], { timestamp: T0 - 500 });
     await release();
 
@@ -579,8 +579,8 @@ describe('get_console_logs stack traces', () => {
   const appMap = inlineSourceMap(['src/App.tsx'], [[[0, 0, 10, 4]]]);
   const mapped = { functionName: 'f', url: 'http://localhost/src/App.tsx', lineNumber: 10, columnNumber: 5 };
 
-  // An exception thrown before the first debugger tool call points into a script the session has
-  // not been told about yet. Its frame is mapped once the session knows the script.
+  // An exception thrown before the first debugger tool call points into a script the debugger session has
+  // not been told about yet. Its frame is mapped once the debugger session knows the script.
   it('maps a frame on a later read once the script it points into is known', async () => {
     const { cdp, client } = await connected();
     throwError(cdp, { exceptionId: 1, stackTrace: { callFrames: [frame('f')] } });
@@ -600,7 +600,7 @@ describe('get_console_logs stack traces', () => {
     vi.stubGlobal('fetch', () => fetching.then((body) => ({ ok: true, text: async () => body })));
     try {
       const { cdp, client } = await connected();
-      await read(client); // attaches the session, which registers scriptParsed
+      await read(client); // attaches the debugger session, which registers scriptParsed
       fireCdp(cdp, 'Debugger', 'scriptParsed', scriptWithMap('app.js.map'));
 
       throwError(cdp, { exceptionId: 1, stackTrace: { callFrames: [frame('f')] } });

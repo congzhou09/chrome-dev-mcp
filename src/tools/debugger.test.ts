@@ -70,7 +70,7 @@ describe('get_debugger_state', () => {
   });
 });
 
-// The first debugger or console tool call attaches the session, whose one command is
+// The first debugger or console tool call attaches the debugger session, whose one command is
 // Debugger.enable. Chrome does not answer it while a dialog holds the renderer — holding the mock's
 // open reproduces that.
 describe('attaching the debugger', () => {
@@ -282,7 +282,7 @@ describe('evaluate_at_frame', () => {
     const result = await mcpClient.callTool({ name: 'evaluate_at_frame', arguments: { expression: 'obj' } });
 
     // The precondition is the reason this is a separate tool from evaluate_js: it is
-    // session state the caller cannot see, so it is reported rather than silently
+    // debugger session state the caller cannot see, so it is reported rather than silently
     // falling back to global scope.
     expect(result.isError).toBe(true);
     expect((result.content as any)[0].text).toContain('not paused');
@@ -351,7 +351,7 @@ describe('set_breakpoint by source', () => {
   ) => {
     const cdpClient = makeMockClient(undefined, undefined, { setBreakpointByUrl, removeBreakpoint });
     const mcpClient = await setupMcpClient(cdpClient);
-    // Attaches the session, which is what registers the scriptParsed listener.
+    // Attaches the debugger session, which is what registers the scriptParsed listener.
     await mcpClient.callTool({ name: 'get_debugger_state', arguments: {} });
     return { cdpClient, mcpClient };
   };
@@ -676,7 +676,7 @@ describe('set_breakpoint by source, when its file loads again', () => {
 });
 
 describe('remove_breakpoint', () => {
-  // A reconnect is a new session: every breakpoint went with the old one, and Chrome hands out
+  // A reconnect is a new CDP session: every breakpoint went with the old one, and Chrome hands out
   // the same ids again. One from before must not name a breakpoint set since.
   it('rejects an id from before a reconnect, though a breakpoint was set at the same place since', async () => {
     const setBreakpointByUrl = vi
@@ -715,7 +715,7 @@ describe('list_breakpoints', () => {
   });
 });
 
-// A pause as Chrome delivers it: the session's listener records it, and whoever is waiting for the
+// A pause as Chrome delivers it: the debugger session's listener records it, and whoever is waiting for the
 // next one on the client hears it.
 const landPause = (cdpClient: CDP.Client, event: any) => {
   fireCdp(cdpClient, 'Debugger', 'paused', event);

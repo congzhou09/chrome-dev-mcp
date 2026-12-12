@@ -177,7 +177,7 @@ export const EVAL_DEEP_VALUE_TIMEOUT_MS = 5000;
 //
 // The debugger attach that the first such tool call makes is bounded by it too, as a whole:
 // Debugger.enable and a 200ms look for a pause already in place, under 500ms on a heavy
-// page (see the measurements at InspectorSession.attach).
+// page (see the measurements at DebuggerSession.attach).
 //
 // The margin is deliberate and close to free: a bound too large only lengthens the wait
 // before an error that was coming anyway, while a bound too small kills work that was going to
@@ -288,7 +288,7 @@ export const STEP_WAIT_TIMEOUT_MS = 5000;
 // A read of the page is script like any other, so without this it is where a pending pause lands:
 // one that pause_execution left on an idle page, or that DevTools' pause button did. Measured,
 // Chrome 156, a pause requested on an idle tab: the next Runtime.evaluate stopped on its own first
-// statement, whether it came over the session that asked for the pause or over a fresh connection
+// statement, whether it came over the CDP session that asked for the pause or over a fresh connection
 // like probeVisible's — so the read never answered, and the page sat paused in code nobody wrote.
 // With `disableBreaks` the read answered in 21ms, and the pause stayed pending for the page's own
 // code. It covers the evaluation itself only: a callback the expression leaves behind, such as
@@ -302,7 +302,7 @@ export const OWN_EXPRESSION = { disableBreaks: true } as const;
 //
 // The defaults fit a call that enables a domain, or that evaluates an expression this server
 // wrote. A breakpoint is not among the causes for such a call: a paused renderer answers it at
-// once (measured at the top of this file, and at InspectorSession.attach). Once the loop ends or
+// once (measured at the top of this file, and at DebuggerSession.attach). Once the loop ends or
 // the dialog is closed, a retry of such a call succeeds, for one of two reasons:
 // - The call has only read the page, or has not run its operation yet.
 // - switch_tab is the one call that has acted by then: it is connected to the new tab. A retry of

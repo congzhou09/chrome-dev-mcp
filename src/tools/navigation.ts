@@ -10,7 +10,7 @@ import {
 } from '../constants.js';
 import { currentDialog, describeDialog, dialogHold } from '../dialog.js';
 import { TIMED_OUT, withTimeout } from '../timeout.js';
-import type { InspectorSession } from '../inspector-session.js';
+import type { DebuggerSession } from '../debugger-session.js';
 import { droppedBreakpointsSchema } from './debugger.js';
 
 // How a navigation command was answered, in the terms the load-or-pause wait needs. Page.reload
@@ -45,13 +45,13 @@ const outcomeSchema = z.object({
 // Both work on a paused page with no special handling. Measured, Chrome 154: Page.reload and
 // Page.navigate issued while paused at a breakpoint both completed in ~10ms, and breakpoints
 // hit again in the new document. Chrome ends the old pause without sending
-// Debugger.resumed, so the session clears its record of it on frameNavigated
-// (see inspector-session.ts).
+// Debugger.resumed, so the debugger session clears its record of it on frameNavigated
+// (see debugger-session.ts).
 
 export function registerNavigationTools(
   server: McpServer,
   getClient: () => Promise<CDP.Client | null>,
-  session: InspectorSession,
+  debuggerSession: DebuggerSession,
 ): void {
   // Issues `start` and waits for the first of: the new document's load event, a pause, or
   // the bound. Every listener goes on BEFORE the command, because on a fast page the load
@@ -61,7 +61,7 @@ export function registerNavigationTools(
     // and only an enabled Debugger domain hears it — including a pause on a breakpoint that
     // DevTools or another client set. Without it, a page stopped during startup would look
     // exactly like one that is slow to load.
-    if (!(await session.attach(client))) return rendererTimedOut(what);
+    if (!(await debuggerSession.attach(client))) return rendererTimedOut(what);
 
     const deadline = Date.now() + NAVIGATION_TIMEOUT_MS;
     let committedUrl: string | undefined;
@@ -145,8 +145,8 @@ export function registerNavigationTools(
       if (waited === 'paused') {
         return finish({
           outcome: 'paused',
-          reason: session.state.pauseReason,
-          callStack: await session.formatCallStack(),
+          reason: debuggerSession.state.pauseReason,
+          callStack: await debuggerSession.formatCallStack(),
         });
       }
       if (waited === TIMED_OUT) {
@@ -163,9 +163,9 @@ export function registerNavigationTools(
   // edit dropped are reported — and where a pause on one, reached during startup before it could
   // be removed, is named for what it is.
   const finish = async (data: z.infer<typeof outcomeSchema>) => {
-    await session.settleSourceChecks();
-    const note = data.outcome === 'paused' ? session.droppedHitNote() : undefined;
-    const dropped = session.takeDroppedBreakpoints();
+    await debuggerSession.settleSourceChecks();
+    const note = data.outcome === 'paused' ? debuggerSession.droppedHitNote() : undefined;
+    const dropped = debuggerSession.takeDroppedBreakpoints();
     return result({ ...data, ...(note && { note }), ...(dropped.length && { droppedBreakpoints: dropped }) });
   };
 

@@ -11,7 +11,7 @@ import {
 import { currentDialog, dialogHold } from '../dialog.js';
 import { releaseRemoteObject, renderRemoteObject } from '../remote-object.js';
 import { TIMED_OUT, withTimeout } from '../timeout.js';
-import type { InspectorSession } from '../inspector-session.js';
+import type { DebuggerSession } from '../debugger-session.js';
 import type { SourceLookup } from '../sourcemap.js';
 
 const toolError = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
@@ -47,7 +47,7 @@ const sourceNotPlaced = (source: string, line: number, lookup: Extract<SourceLoo
 // By default, rendererTimedOut advises a retry once the page responds, which is no help to a pause:
 // by then the loop is over, and a loop that never ends leaves the page unresponsive until the tab
 // is reloaded or reopened. Only a debugger enabled before a loop began can stop it — Debugger.enable
-// sent during one is not answered until it ends (see InspectorSession.attach), and Debugger.pause
+// sent during one is not answered until it ends (see DebuggerSession.attach), and Debugger.pause
 // is refused without it ("Debugger agent is not enabled"). Hence the advice: a debugger tool call,
 // which attaches or finds the attach done, then the hang. Measured, Chrome 156: with the debugger
 // already enabled, a pause sent into a 3s loop was answered in 3ms and landed in 6ms.
@@ -87,11 +87,13 @@ const STEP_NOT_PAUSED =
 export function registerDebuggerTools(
   server: McpServer,
   getClient: () => Promise<CDP.Client | null>,
-  session: InspectorSession,
+  debuggerSession: DebuggerSession,
 ): void {
   // Chrome names the breakpoint it hit by its own id; the caller holds the one set_breakpoint
   // returned, a single id even for a file it placed in several scripts.
-  const hitBreakpoints = () => [...new Set(session.state.hitBreakpoints.map((id) => session.breakpointIdFor(id)))];
+  const hitBreakpoints = () => [
+    ...new Set(debuggerSession.state.hitBreakpoints.map((id) => debuggerSession.breakpointIdFor(id))),
+  ];
 
   // Where execution stopped, for the tools that wait for a pause of their own: pause_execution
   // and the step tools. A step over a function call stops at any breakpoint inside that call,
@@ -101,9 +103,9 @@ export function registerDebuggerTools(
     const hit = hitBreakpoints();
     const data = {
       paused: true,
-      reason: session.state.pauseReason,
+      reason: debuggerSession.state.pauseReason,
       ...(hit.length > 0 && { hitBreakpoints: hit }),
-      callStack: await session.formatCallStack(),
+      callStack: await debuggerSession.formatCallStack(),
     };
     return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
   };
@@ -113,9 +115,9 @@ export function registerDebuggerTools(
   const step = async (tool: string, send: (client: CDP.Client) => Promise<unknown>) => {
     const client = await getClient();
     if (!client) return NOT_CONNECTED;
-    if (!(await session.attach(client))) return rendererTimedOut(tool);
-    if (!session.state.paused) return toolError('Not paused. Cannot step.');
-    const landed = session.waitForNextPause(client, STEP_WAIT_TIMEOUT_MS);
+    if (!(await debuggerSession.attach(client))) return rendererTimedOut(tool);
+    if (!debuggerSession.state.paused) return toolError('Not paused. Cannot step.');
+    const landed = debuggerSession.waitForNextPause(client, STEP_WAIT_TIMEOUT_MS);
     await send(client);
     if (await landed) return reportPause();
     return { content: [{ type: 'text' as const, text: STEP_NOT_PAUSED }] };
@@ -172,26 +174,26 @@ export function registerDebuggerTools(
     async () => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
-      if (!(await session.attach(client))) return rendererTimedOut('get_debugger_state');
+      if (!(await debuggerSession.attach(client))) return rendererTimedOut('get_debugger_state');
 
       // A hot update applies without any navigation, so this is where a breakpoint it dropped
       // is most likely to be noticed — typically while checking why a pause never came.
-      await session.settleSourceChecks();
-      const dropped = session.takeDroppedBreakpoints();
+      await debuggerSession.settleSourceChecks();
+      const dropped = debuggerSession.takeDroppedBreakpoints();
       const droppedPart = dropped.length ? { droppedBreakpoints: dropped } : {};
 
-      if (!session.state.paused) {
+      if (!debuggerSession.state.paused) {
         const state = { paused: false, ...droppedPart };
         return {
           content: [{ type: 'text', text: JSON.stringify(state, null, 2) }],
           structuredContent: state,
         };
       }
-      const callStack = await session.formatCallStack();
-      const note = session.droppedHitNote();
+      const callStack = await debuggerSession.formatCallStack();
+      const note = debuggerSession.droppedHitNote();
       const state = {
         paused: true,
-        reason: session.state.pauseReason,
+        reason: debuggerSession.state.pauseReason,
         hitBreakpoints: hitBreakpoints(),
         callStack,
         ...(note && { note }),
@@ -234,12 +236,12 @@ export function registerDebuggerTools(
     async ({ frameIndex, scopeType }) => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
-      if (!(await session.attach(client))) return rendererTimedOut('get_scope_variables');
+      if (!(await debuggerSession.attach(client))) return rendererTimedOut('get_scope_variables');
 
-      if (!session.state.paused) {
+      if (!debuggerSession.state.paused) {
         return { content: [{ type: 'text', text: 'Debugger is not paused.' }], isError: true };
       }
-      const frame = session.state.callFrames[frameIndex];
+      const frame = debuggerSession.state.callFrames[frameIndex];
       if (!frame) {
         return { content: [{ type: 'text', text: `No call frame at index ${frameIndex}.` }], isError: true };
       }
@@ -374,7 +376,7 @@ export function registerDebuggerTools(
       if (!source && !url && !urlRegex) {
         return toolError('Must provide source, url or urlRegex.');
       }
-      if (!(await session.attach(client))) return rendererTimedOut('set_breakpoint');
+      if (!(await debuggerSession.attach(client))) return rendererTimedOut('set_breakpoint');
 
       // Every breakpoint below is set by the loaded script's URL, never by scriptId, because a
       // URL breakpoint survives a reload — and a reload is how a breakpoint in startup code gets hit.
@@ -382,7 +384,7 @@ export function registerDebuggerTools(
       let placements: Placement[];
       let lookup: Extract<SourceLookup, { found: true }> | undefined;
       if (source) {
-        const located = await session.locateSource(source, lineNumber, columnNumber);
+        const located = await debuggerSession.locateSource(source, lineNumber, columnNumber);
         if (!located.found) return toolError(sourceNotPlaced(source, lineNumber, located));
         lookup = located;
         // The exact URL of the copy that was mapped, not a pattern that also takes later copies.
@@ -423,7 +425,7 @@ export function registerDebuggerTools(
       }
 
       const resolvedLocations = await Promise.all(
-        bound.map((l) => session.describeLocation(l.scriptId, l.lineNumber, l.columnNumber ?? 0)),
+        bound.map((l) => debuggerSession.describeLocation(l.scriptId, l.lineNumber, l.columnNumber ?? 0)),
       );
 
       // Chrome moves a breakpoint to the next spot that can take one, and the named line may have
@@ -439,9 +441,9 @@ export function registerDebuggerTools(
 
       const label =
         lookup && first ? `${lookup.source}:${landed} → ${first.url}:${first.lineNumber}` : `${where}:${lineNumber}`;
-      const breakpointId = session.addBreakpoint(label, chromeIds);
+      const breakpointId = debuggerSession.addBreakpoint(label, chromeIds);
       if (lookup) {
-        await session.watchSourceBreakpoint(breakpointId, {
+        await debuggerSession.watchSourceBreakpoint(breakpointId, {
           key: lookup.key,
           display: lookup.source,
           column: columnNumber,
@@ -479,14 +481,14 @@ export function registerDebuggerTools(
     async ({ breakpointId }) => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
-      if (!(await session.attach(client))) return rendererTimedOut('remove_breakpoint');
+      if (!(await debuggerSession.attach(client))) return rendererTimedOut('remove_breakpoint');
       let known = false;
       try {
-        for (const chromeId of session.chromeBreakpointIds(breakpointId)) {
+        for (const chromeId of debuggerSession.chromeBreakpointIds(breakpointId)) {
           await client.Debugger.removeBreakpoint({ breakpointId: chromeId });
         }
       } finally {
-        known = session.removeBreakpoint(breakpointId);
+        known = debuggerSession.removeBreakpoint(breakpointId);
       }
       if (!known) {
         return toolError(
@@ -518,7 +520,7 @@ export function registerDebuggerTools(
       },
     },
     async () => {
-      const breakpoints = Array.from(session.breakpoints.entries()).map(([id, label]) => ({
+      const breakpoints = Array.from(debuggerSession.breakpoints.entries()).map(([id, label]) => ({
         breakpointId: id,
         location: label,
       }));
@@ -546,11 +548,11 @@ export function registerDebuggerTools(
     async () => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
-      if (!(await session.attach(client))) return pauseAttachTimedOut();
-      if (session.state.paused) return reportPause();
+      if (!(await debuggerSession.attach(client))) return pauseAttachTimedOut();
+      if (debuggerSession.state.paused) return reportPause();
 
       // Listening first: in a loop the pause lands within milliseconds of the command.
-      const landed = session.waitForNextPause(client, PAUSE_WAIT_TIMEOUT_MS);
+      const landed = debuggerSession.waitForNextPause(client, PAUSE_WAIT_TIMEOUT_MS);
       // Bounded, because a page showing a modal dialog does not answer even this. Measured, Chrome
       // 156, the debugger already enabled: no answer while an alert() was open; once it was closed,
       // the pause was pending, and landed at the next statement that ran.
@@ -619,8 +621,8 @@ export function registerDebuggerTools(
     async ({ terminate }) => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
-      if (!(await session.attach(client))) return rendererTimedOut('resume_execution');
-      // Chrome decides whether a pause is in place, not session.state. Measured, Chrome 156:
+      if (!(await debuggerSession.attach(client))) return rendererTimedOut('resume_execution');
+      // Chrome decides whether a pause is in place, not debuggerSession.state. Measured, Chrome 156:
       // Debugger.resume fails with "Can only perform operation while paused" in two cases: nothing
       // is paused, or pause_execution asked for a pause that has not landed yet. In the second case
       // the failed resume does not cancel that pause; it still lands at the next statement that runs.
@@ -711,15 +713,15 @@ export function registerDebuggerTools(
     async ({ expression, frameIndex }) => {
       const client = await getClient();
       if (!client) return NOT_CONNECTED;
-      if (!(await session.attach(client))) return rendererTimedOut('evaluate_at_frame');
+      if (!(await debuggerSession.attach(client))) return rendererTimedOut('evaluate_at_frame');
 
-      if (!session.state.paused) {
+      if (!debuggerSession.state.paused) {
         return {
           content: [{ type: 'text', text: 'Debugger is not paused. Use evaluate_js for global-scope evaluation.' }],
           isError: true,
         };
       }
-      const frame = session.state.callFrames[frameIndex];
+      const frame = debuggerSession.state.callFrames[frameIndex];
       if (!frame) {
         return { content: [{ type: 'text', text: `No call frame at index ${frameIndex}.` }], isError: true };
       }

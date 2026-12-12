@@ -43,9 +43,9 @@ const queueTransition = (work) => {
     run.then(settle, settle);
     return run;
 };
-// Created up here (not next to server.connect below) because connectToTarget needs
-// attachNetwork, and connectToTarget can run before the transport is wired up.
-const { server, attachNetwork } = createServer(getClient, switchToTarget, () => currentTargetId);
+// Created up here (not next to server.connect below) because connectToTarget needs the capture
+// attaches, and connectToTarget can run before the transport is wired up.
+const { server, attachNetwork, attachConsole } = createServer(getClient, switchToTarget, () => currentTargetId);
 // Picks the visible tab, skipping any target whose renderer does not answer.
 //
 // The probe is bounded because an unresponsive target is a normal thing to find: Chrome is
@@ -89,7 +89,7 @@ async function connectToTarget(targetId, onNoRenderer) {
         noRenderer = await chromeReportsNoRenderer(client);
         if (noRenderer)
             onNoRenderer?.();
-        await enableTarget(client, attachNetwork, noRenderer);
+        await enableTarget(client, { attachNetwork, attachConsole }, noRenderer);
     })(), CONNECT_TIMEOUT_MS).catch(async (e) => {
         await client.close().catch(() => { });
         throw e;

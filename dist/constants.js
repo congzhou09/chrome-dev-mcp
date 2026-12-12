@@ -10,8 +10,17 @@ export const NOT_CONNECTED = {
     isError: true,
 };
 export const MAX_CONSOLE_LOGS = 500;
+// How long get_console_logs waits for the stack traces it returns to be source-mapped. Mapping a
+// frame parses its script's map, and fetches the map first unless the map is inline. Measured,
+// Chrome 157, a Vite dev page: all 278 of its scripts carried inline maps (the largest 3.2MB),
+// and parsing every one of them and mapping a position in each took 125ms in total. A map that is
+// not inline adds a request to the server that serves it, and nothing else bounds that request.
+//
+// On expiry the frames not mapped yet are returned at their positions in the loaded script. They
+// are still being mapped after the call returns, and a later call returns them mapped.
+export const CONSOLE_STACK_MAP_TIMEOUT_MS = 2000;
 export const MAX_HTML_LENGTH = 20_000;
-// ── Connection timeouts ───────────────────────────────────────────────────────
+// #region Connection timeouts
 //
 // Chrome is never assumed to be in a clean debugging state. A renderer stuck in a synchronous
 // loop or blocked on a modal answers no CDP command that the renderer handles — not even
@@ -25,15 +34,16 @@ export const MAX_HTML_LENGTH = 20_000;
 // Per-target visibility probe: one round-trip to the browser process (chromeReportsNoRenderer), then
 // one to a healthy renderer.
 export const TARGET_PROBE_TIMEOUT_MS = 2000;
-// Everything connecting to the chosen target waits for, as a group: Inspector.enable, Runtime.enable,
-// Page.enable and Network.enable. For a tab with no renderer it also covers the reload that
-// connecting starts, until the reloaded page's renderer answers the enables.
+// Everything connecting to the chosen target waits for, as a group: Inspector.enable, Page.enable,
+// Network.enable, and the console capture's Runtime.enable and Log.enable. For a tab with no renderer
+// it also covers the reload that connecting starts, until the reloaded page's renderer answers the enables.
 export const CONNECT_TIMEOUT_MS = 10_000;
 // Backstop on the transition queue itself: how long a queued transition waits for its
 // predecessor before giving up on serialisation and running anyway. Serialisation is worth
 // having, but not at the price of a permanent deadlock.
 export const TRANSITION_WAIT_TIMEOUT_MS = 15_000;
-// ── evaluate_js bounds ────────────────────────────────────────────────────────
+// #endregion
+// #region evaluate_js bounds
 //
 // An arbitrary expression can hang in two ways that need two different bounds. They cover
 // disjoint cases and neither substitutes for the other:
@@ -124,7 +134,8 @@ export const EVAL_SETTLE_TIMEOUT_MS = 30_000;
 // timeout. The race saves this call; the tab stays wedged either way. Without it the call
 // simply never returns.
 export const EVAL_DEEP_VALUE_TIMEOUT_MS = 5000;
-// ── Page / tab command timeouts ───────────────────────────────────────────────
+// #endregion
+// #region Page / tab command timeouts
 // One CDP round-trip that has no reason to be slow: read document.title, read location.href,
 // serialise outerHTML, read a computed style, list a scope's properties. A renderer blocked in
 // a synchronous loop or sitting on a modal dialog answers none of them and rejects none of
@@ -149,9 +160,9 @@ export const EVAL_DEEP_VALUE_TIMEOUT_MS = 5000;
 // get_scope_variables is the tighter of the two, and so the one that really sets this value: a
 // pathologically wide object outruns 10s where no document can. A real scope does not come close.
 //
-// The debugger/console attach that the first such tool call makes is bounded by it too, as a
-// whole: two enables and a 200ms look for a pause already in place, under half a second on a
-// heavy page. Its numbers are at InspectorSession.attach.
+// The debugger attach that the first such tool call makes is bounded by it too, as a whole:
+// Debugger.enable and a 200ms look for a pause already in place, under 500ms on a heavy
+// page (see the measurements at DebuggerSession.attach).
 //
 // The margin is deliberate and close to free: a bound too large only lengthens the wait
 // before an error that was coming anyway, while a bound too small kills work that was going to
@@ -253,7 +264,7 @@ export const STEP_WAIT_TIMEOUT_MS = 5000;
 // A read of the page is script like any other, so without this it is where a pending pause lands:
 // one that pause_execution left on an idle page, or that DevTools' pause button did. Measured,
 // Chrome 156, a pause requested on an idle tab: the next Runtime.evaluate stopped on its own first
-// statement, whether it came over the session that asked for the pause or over a fresh connection
+// statement, whether it came over the CDP session that asked for the pause or over a fresh connection
 // like probeVisible's — so the read never answered, and the page sat paused in code nobody wrote.
 // With `disableBreaks` the read answered in 21ms, and the pause stayed pending for the page's own
 // code. It covers the evaluation itself only: a callback the expression leaves behind, such as
@@ -266,7 +277,7 @@ export const OWN_EXPRESSION = { disableBreaks: true };
 //
 // The defaults fit a call that enables a domain, or that evaluates an expression this server
 // wrote. A breakpoint is not among the causes for such a call: a paused renderer answers it at
-// once (measured at the top of this file, and at InspectorSession.attach). Once the loop ends or
+// once (measured at the top of this file, and at DebuggerSession.attach). Once the loop ends or
 // the dialog is closed, a retry of such a call succeeds, for one of two reasons:
 // - The call has only read the page, or has not run its operation yet.
 // - switch_tab is the one call that has acted by then: it is connected to the new tab. A retry of
@@ -290,6 +301,7 @@ export const rendererTimedOut = (what, { causes = 'blocked in a synchronous loop
         isError: true,
     };
 };
+// #endregion
 // Network traffic is far denser than console output — a single page load is routinely
 // 100-500 requests. Unlike MAX_CONSOLE_LOGS, the buffer depth is deliberately NOT reused
 // as the zod `.max()` on `limit`: 1000 records would be ~60-100k tokens in one response.

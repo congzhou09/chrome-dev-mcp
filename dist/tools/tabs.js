@@ -3,9 +3,8 @@ import { CONNECT_TIMEOUT_MS, NOT_CONNECTED, OWN_EXPRESSION, PAGE_COMMAND_TIMEOUT
 import { TIMED_OUT, withTimeout } from '../timeout.js';
 import { listPageTargets, probeVisible } from '../targets.js';
 const toolError = (text) => ({ content: [{ type: 'text', text }], isError: true });
-// ── Tab management tools ──────────────────────────────────────────────────────
 export function registerTabTools(server, deps) {
-    const { switchToTarget, getCurrentTargetId, session } = deps;
+    const { switchToTarget, getCurrentTargetId, debuggerSession } = deps;
     server.registerTool('list_tabs', {
         description: 'List open Chrome page tabs with their targetIds, titles and URLs. ' +
             '`active` marks a tab showing on screen — the selected tab of a window that is not minimised or fully covered, ' +
@@ -120,7 +119,7 @@ export function registerTabTools(server, deps) {
         // The attach and the title read are both bounded: reporting the switch is not worth parking
         // the call. A fresh connect has just proved the target answers, so a hang here usually means
         // it wedged in between; staying on the current tab proves nothing, and it may already be stuck.
-        if (!(await session.attach(client))) {
+        if (!(await debuggerSession.attach(client))) {
             return rendererTimedOut(`switch_tab (connected to ${targetId}, but still attaching to it)`);
         }
         const result = await withTimeout(client.Runtime.evaluate({
@@ -132,8 +131,8 @@ export function registerTabTools(server, deps) {
             return rendererTimedOut(`switch_tab (connected to ${targetId}, but reading its title)`);
         const { title, url } = result.result.value;
         // A pause already in place is known by now: Debugger.enable reports it at once (2ms, Chrome 155).
-        const paused = session.state.paused
-            ? `\nExecution in this tab is paused (reason: ${session.state.pauseReason}). get_debugger_state shows where.`
+        const paused = debuggerSession.state.paused
+            ? `\nExecution in this tab is paused (reason: ${debuggerSession.state.pauseReason}). get_debugger_state shows where.`
             : '';
         // The reload switchToTarget starts brings back a discarded tab but not a crashed one (measured
         // at restoreDiscardedTab). So a tab that had no renderer and now answers had been discarded.

@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import pkgInfo from '../package.json' with { type: 'json' };
-import { createInspectorSession } from './inspector-session.js';
+import { createConsoleCapture } from './console-capture.js';
+import { createDebuggerSession } from './debugger-session.js';
 import { createNetworkCapture } from './network-capture.js';
 import { registerCaptureTools } from './tools/capture.js';
 import { registerConsoleTools } from './tools/console.js';
@@ -9,26 +10,27 @@ import { registerNavigationTools } from './tools/navigation.js';
 import { registerNetworkTools } from './tools/network.js';
 import { registerPageTools } from './tools/page.js';
 import { registerTabTools } from './tools/tabs.js';
-// Assembly only. Two session objects own all the mutable state; each tool group is handed
-// just the dependencies it actually uses, rather than one shared context object.
+// Assembly only. Three objects own all the mutable state; each tool group is handed just the
+// dependencies it actually uses, rather than one shared context object.
 //
-// The two sessions attach on deliberately different schedules: network capture is eager
-// (enableTarget in targets.ts calls attachNetwork at connect time, because Network.enable()
-// does not replay history), while the Debugger/Console session is lazy (Debugger.enable() has
-// a real cost, and Console.enable() replays history whenever it happens to run).
+// They attach on deliberately different schedules. Network and console capture are eager:
+// enableTarget in targets.ts attaches both at connect time, because Network.enable hands over no
+// history at all, and Runtime.enable hands over its history only once per connection. The
+// Debugger session is lazy, because Debugger.enable has a real cost.
 export function createServer(getClient, switchToTarget, getCurrentTargetId) {
-    const session = createInspectorSession();
+    const debuggerSession = createDebuggerSession();
     const networkCapture = createNetworkCapture();
+    const consoleCapture = createConsoleCapture(debuggerSession);
     const server = new McpServer({
         name: pkgInfo.name,
         version: pkgInfo.version,
     });
-    registerTabTools(server, { switchToTarget, getCurrentTargetId, session });
-    registerPageTools(server, getClient, session);
-    registerNavigationTools(server, getClient, session);
-    registerDebuggerTools(server, getClient, session);
-    registerConsoleTools(server, getClient, session);
+    registerTabTools(server, { switchToTarget, getCurrentTargetId, debuggerSession });
+    registerPageTools(server, getClient, debuggerSession);
+    registerNavigationTools(server, getClient, debuggerSession);
+    registerDebuggerTools(server, getClient, debuggerSession);
+    registerConsoleTools(server, getClient, debuggerSession, consoleCapture);
     registerNetworkTools(server, getClient, networkCapture);
-    registerCaptureTools(server, session, networkCapture);
-    return { server, attachNetwork: networkCapture.attach };
+    registerCaptureTools(server, consoleCapture, networkCapture);
+    return { server, attachNetwork: networkCapture.attach, attachConsole: consoleCapture.attach };
 }

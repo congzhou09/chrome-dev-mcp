@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { caseInsensitiveEnum, MAX_NETWORK_REQUESTS, MAX_NETWORK_REQUESTS_PER_CALL, MAX_RESPONSE_BODY_LENGTH, NETWORK_MAX_RESOURCE_BUFFER_SIZE, NETWORK_MAX_TOTAL_BUFFER_SIZE, NOT_CONNECTED, RESOURCE_TYPES, } from '../constants.js';
 import { formatUrl, toOutputRecord } from '../format.js';
-// ── Network tools ─────────────────────────────────────────────────────────────
 export function registerNetworkTools(server, getClient, capture) {
     server.registerTool('get_network_requests', {
         description: 'Return HTTP requests captured from the connected tab — method, URL, resource type, status, transferred size, duration, initiator, and failure reason. ' +

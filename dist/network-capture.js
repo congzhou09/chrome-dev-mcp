@@ -1,9 +1,8 @@
 import { MAX_DISCARDED_REQUEST_IDS, MAX_NETWORK_REQUESTS, NETWORK_MAX_RESOURCE_BUFFER_SIZE, NETWORK_MAX_TOTAL_BUFFER_SIZE, } from './constants.js';
 import { formatInitiator, headersToObject } from './format.js';
 export function createNetworkCapture() {
-    // ── Network capture state ───────────────────────────────────────────────────
     // Owned exclusively by this module. Reset through reset() only — never from
-    // InspectorSession.attach().
+    // DebuggerSession.attach().
     const networkRequests = []; // chronological, circular
     const networkByRequestId = new Map(); // requestId → current hop
     const discardedRequestIds = new Set();
@@ -146,10 +145,10 @@ export function createNetworkCapture() {
         });
     };
     // Attached eagerly at connect time by enableTarget (targets.ts), because Network.enable()
-    // does NOT replay history the way Console.enable() does — anything before enable is lost
-    // forever. Unlike Debugger.enable() it has no page-observable side effect (no JIT
-    // deoptimisation) and no handshake to wait on, so paying for it on every connection
-    // is cheap. Never rejects: a network failure must not fail the whole connection.
+    // hands over no history at all — anything before enable is lost forever. Unlike
+    // Debugger.enable() it has no page-observable side effect (no JIT deoptimisation) and no
+    // handshake to wait on, so paying for it on every connection is cheap.
+    // Never rejects: a network failure must not fail the whole connection.
     const attach = async (client) => {
         // Everything up to the await must stay synchronous: it is what makes a concurrent
         // caller see networkRegisteredOnClient already set and await the same attach instead

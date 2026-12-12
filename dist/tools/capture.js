@@ -1,14 +1,13 @@
 import { z } from 'zod';
-// ── Capture buffer tool ───────────────────────────────────────────────────────
 // The only tool that writes rather than reads, and the only one that touches state
 // owned by this server instead of by Chrome. Kept out of the console/network tool
 // groups so those stay honestly readOnlyHint: true — clients use that hint to skip
 // confirmation, and a rare clear must not tax every read.
-export function registerCaptureTools(server, session, capture) {
+export function registerCaptureTools(server, consoleCapture, capture) {
     server.registerTool('clear_captures', {
         description: 'Discard the buffers this server holds, so a following get_console_logs / get_network_requests shows only what happens next. ' +
             'Affects this server only: nothing is cleared in Chrome or in the DevTools UI, and capture keeps running — no reconnect or reload is needed. ' +
-            'Cannot be undone. Console entries are gone for good, because Console.enable() replays history only at attach time. ' +
+            'Cannot be undone, with one exception: each time this server connects to a tab (switch_tab to it, or a reconnect), Chrome hands over the console history it still holds, cleared entries included. ' +
             'Cleared network requestIds still resolve in get_network_response_body for as long as Chrome itself holds the body; once Chrome drops it the error says the data was discarded rather than that the id is unknown. ' +
             'Works without a connected tab.',
         inputSchema: z.object({
@@ -36,7 +35,7 @@ export function registerCaptureTools(server, session, capture) {
     }, async ({ targets }) => {
         const cleared = {};
         if (targets.includes('console'))
-            cleared.console = session.clearConsoleLogs();
+            cleared.console = consoleCapture.clear();
         if (targets.includes('network'))
             cleared.network = capture.clearBuffer();
         const summary = [

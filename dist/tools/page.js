@@ -158,23 +158,21 @@ const captureScaleFactor = (metrics, reported) => {
     // would blur a screenshot that never needed shrinking.
     return 1;
 };
-// ── Page inspection tools ─────────────────────────────────────────────────────
-//
 // Every tool here other than evaluate_js is a bare CDP command — Runtime.evaluate,
 // Page.captureScreenshot, Page.getNavigationHistory — so those tools need nothing but getClient.
-// evaluate_js also reads the session, for one thing only: when execution pauses before the
+// evaluate_js also reads the debugger session, for one thing only: when execution pauses before the
 // expression finishes, evaluate_js reports the source-mapped position where execution paused.
 //
-// evaluate_js reads the session without attaching it. Chrome sends Debugger.paused to this server
-// only while this server's Debugger domain is enabled. Only attaching the session enables that
+// evaluate_js reads the debugger session without attaching it. Chrome sends Debugger.paused to this server
+// only while this server's Debugger domain is enabled. Only attaching the debugger session enables that
 // domain. So whenever evaluate_js receives Debugger.paused, another tool has already attached the
-// session.
+// debugger session.
 //
 // Every tool here is also bounded. A CDP command sent to a renderer that is looping or
 // sitting on a modal neither returns nor rejects (see timeout.ts), so a small read is just as
 // capable of hanging forever as evaluating an arbitrary expression is — the difference is
 // only in how surprising it looks when it happens.
-export function registerPageTools(server, getClient, session) {
+export function registerPageTools(server, getClient, debuggerSession) {
     // url and title are read from the browser's navigation history rather than evaluated in the
     // page, so they answer when the renderer cannot. Measured, Chrome 155: with the page in a
     // synchronous loop or showing an alert(), Runtime.evaluate timed out while
@@ -305,7 +303,7 @@ export function registerPageTools(server, getClient, session) {
         const top = event?.callFrames?.[0];
         let where = '';
         if (top) {
-            const loc = await session.describeLocation(top.location.scriptId, top.location.lineNumber, top.location.columnNumber ?? 0);
+            const loc = await debuggerSession.describeLocation(top.location.scriptId, top.location.lineNumber, top.location.columnNumber ?? 0);
             const position = loc.source
                 ? `${loc.source}:${loc.sourceLine}:${loc.sourceColumn}`
                 : loc.url
@@ -900,7 +898,7 @@ export function registerPageTools(server, getClient, session) {
     //
     // `$0` is not a page variable. It resolves from the inspector's selected-node state, which is
     // held PER CDP SESSION, and nothing here ever sets it. Measured against a live Chrome with an
-    // h2 selected in DevTools, from a separate session:
+    // h2 selected in DevTools, from a separate CDP session:
     //
     //   typeof window.$0                            -> "undefined"   (never a page global)
     //   typeof $0   with includeCommandLineAPI      -> "undefined"   (selection not shared)

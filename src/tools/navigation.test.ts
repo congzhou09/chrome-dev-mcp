@@ -17,7 +17,12 @@ const dialogEvents = (cdp: () => any) => ({
   javascriptDialogOpening: vi.fn((listener: any) => cdp().on('Page.javascriptDialogOpening', listener)),
   javascriptDialogClosed: vi.fn((listener: any) => cdp().on('Page.javascriptDialogClosed', listener)),
 });
-const dialogEvent = (type: string, message = '') => ({ url: 'http://localhost/', message, type, hasBrowserHandler: true });
+const dialogEvent = (type: string, message = '') => ({
+  url: 'http://localhost/',
+  message,
+  type,
+  hasBrowserHandler: true,
+});
 
 const call = async (client: any, name: string, args: Record<string, unknown> = {}) => {
   const result: any = await client.callTool({ name, arguments: args });
@@ -188,7 +193,14 @@ describe('reload_tab', () => {
       });
       return {};
     });
-    cdp = makeMockClient(pageRead('http://localhost/', 'Home'), undefined, {}, {}, {}, { reload, ...dialogEvents(() => cdp) });
+    cdp = makeMockClient(
+      pageRead('http://localhost/', 'Home'),
+      undefined,
+      {},
+      {},
+      {},
+      { reload, ...dialogEvents(() => cdp) },
+    );
     watchDialogs(cdp);
     const client = await setupMcpClient(cdp);
 

@@ -198,8 +198,6 @@ const captureScaleFactor = (metrics: LayoutMetrics | undefined, reported: unknow
   return 1;
 };
 
-// ── Page inspection tools ─────────────────────────────────────────────────────
-//
 // Every tool here other than evaluate_js is a bare CDP command — Runtime.evaluate,
 // Page.captureScreenshot, Page.getNavigationHistory — so those tools need nothing but getClient.
 // evaluate_js also reads the session, for one thing only: when execution pauses before the

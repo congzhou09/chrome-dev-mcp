@@ -96,16 +96,21 @@ describe('restoreDiscardedTab', () => {
 });
 
 describe('enableTarget', () => {
-  const attachNetwork = (calls: string[]) =>
-    vi.fn(async () => {
+  // The console capture sends Runtime.enable itself, once its listeners are registered.
+  const captures = (calls: string[]) => ({
+    attachConsole: async (client: CDP.Client) => {
+      await client.Runtime.enable();
+    },
+    attachNetwork: vi.fn(async () => {
       calls.push('Network attach');
       return true;
-    });
+    }),
+  });
 
   it('enables, and does not navigate a tab that has a renderer', async () => {
     const { client, calls } = targetClient();
 
-    await enableTarget(client, attachNetwork(calls), false);
+    await enableTarget(client, captures(calls), false);
 
     expect(calls).toEqual(['Runtime.enable', 'Page.enable', 'Network attach']);
   });
@@ -125,7 +130,7 @@ describe('enableTarget', () => {
       navigateToHistoryEntry,
     });
 
-    await enableTarget(client, attachNetwork(calls), true);
+    await enableTarget(client, captures(calls), true);
 
     expect(calls).toEqual([
       'Runtime.enable',
@@ -145,9 +150,7 @@ describe('enableTarget', () => {
       navigateToHistoryEntry: vi.fn().mockRejectedValue(new Error('No entry with passed id')),
     });
 
-    await expect(enableTarget(client, vi.fn().mockResolvedValue(true), true)).rejects.toThrow(
-      'No entry with passed id',
-    );
+    await expect(enableTarget(client, captures([]), true)).rejects.toThrow('No entry with passed id');
 
     // What closing the connection does to every command still unanswered. vitest fails the run on an
     // unhandled rejection.

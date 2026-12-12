@@ -60,26 +60,30 @@ export function makeMockClient(
       on: vi.fn(),
       ...pageMethods,
     },
-    Console: { on: vi.fn(), enable: vi.fn().mockResolvedValue({}) },
+    Log: { on: vi.fn(), enable: vi.fn().mockResolvedValue({}) },
     Debugger: debugger_,
     Network: network,
   }) as unknown as CDP.Client;
 }
 
-// Exposes attachNetwork alongside the MCP client. In production, enableTarget (targets.ts) calls
-// it at connect time; tests have to call it explicitly to start network capture.
+// Exposes the capture attaches alongside the MCP client. In production, enableTarget (targets.ts)
+// calls them at connect time; tests have to call them explicitly to start capturing.
 export async function setupServer(
   cdpClient: CDP.Client | null | (() => CDP.Client | null),
   switchToTarget: (targetId: string) => Promise<SwitchResult> = vi.fn(),
   getCurrentTargetId: () => string | null = () => null,
 ) {
   const getClient = typeof cdpClient === 'function' ? cdpClient : () => cdpClient;
-  const { server, attachNetwork } = createServer(async () => getClient(), switchToTarget, getCurrentTargetId);
+  const { server, attachNetwork, attachConsole } = createServer(
+    async () => getClient(),
+    switchToTarget,
+    getCurrentTargetId,
+  );
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const mcpClient = new Client({ name: 'test', version: '0.0.0' });
   await mcpClient.connect(clientTransport);
-  return { mcpClient, attachNetwork };
+  return { mcpClient, attachNetwork, attachConsole };
 }
 
 export async function setupMcpClient(
@@ -95,7 +99,7 @@ export async function setupMcpClient(
 // simulates a paused event. Handlers are synchronous, so this is not awaited.
 export function fireCdp(
   cdpClient: CDP.Client,
-  domain: 'Debugger' | 'Network' | 'Page' | 'Runtime',
+  domain: 'Debugger' | 'Log' | 'Network' | 'Page' | 'Runtime',
   event: string,
   payload: any,
 ): void {

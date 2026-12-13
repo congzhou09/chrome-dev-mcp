@@ -15,7 +15,7 @@
     "measure:tools": "tsx scripts/measure-tools.ts"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "packageManager": "pnpm@11.1.2",
   "keywords": [
@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@types/chrome-remote-interface": "^0.34.1",
-    "@types/node": "^25.8.0",
+    "@types/node": "^24.19.5",
     "prettier": "^3.8.3",
     "tsx": "^4.22.1",
     "typescript": "^6.0.3",

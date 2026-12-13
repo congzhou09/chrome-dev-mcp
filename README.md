@@ -48,7 +48,7 @@
 
 ## Prerequisites
 
-- Node.js 22+
+- Node.js 24+
 - Google Chrome
 
 ## Usage

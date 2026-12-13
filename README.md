@@ -62,6 +62,8 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir=C:\chrome-debug-profile
 # --user-data-dir can be any empty directory; it keeps the debug session isolated from your normal Chrome profile.
 ```
 
+▲While the debugging port is open, any program on this machine can control that Chrome, including the sites signed in under its profile. Close that Chrome when you finish debugging.
+
 ▲Verify remote debugging is active by opening http://localhost:9222/json in a browser — it should return a JSON list of debuggable targets.
 
 ▲Open the page you want to debug. The MCP server connects to the active tab at startup. To switch to a different tab later, ask the AI to switch — it will use `list_tabs` and `switch_tab` as needed.

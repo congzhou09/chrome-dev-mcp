@@ -32,17 +32,17 @@
   ],
   "dependencies": {
     "@jridgewell/trace-mapping": "^0.3.31",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "chrome-remote-interface": "^0.34.0",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/chrome-remote-interface": "^0.34.1",
     "@types/node": "^24.19.5",
-    "prettier": "^3.8.3",
-    "tsx": "^4.22.1",
-    "typescript": "^6.0.3",
-    "vite": "^8.3.8",
-    "vitest": "^4.1.12"
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
